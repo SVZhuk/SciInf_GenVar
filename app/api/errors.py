@@ -1,11 +1,14 @@
-"""The one place where domain errors become HTTP status codes."""
+"""The one place where errors become HTTP status codes."""
 
+import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 type Handler = Callable[[Request, Exception], Awaitable[JSONResponse]]
 
@@ -19,6 +22,7 @@ STATUS_BY_ERROR: dict[type[Exception], int] = {
 def register_error_handlers(app: FastAPI) -> None:
     for error, status_code in STATUS_BY_ERROR.items():
         app.add_exception_handler(error, _respond_with(status_code))
+    app.add_exception_handler(Exception, _unexpected_error)
 
 
 def _respond_with(status_code: int) -> Handler:
@@ -26,3 +30,11 @@ def _respond_with(status_code: int) -> Handler:
         return JSONResponse({"detail": str(exc)}, status_code=status_code)
 
     return handle
+
+
+async def _unexpected_error(request: Request, _: Exception) -> JSONResponse:
+    """Any unmapped error: log the traceback, return a body that reveals nothing internal."""
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        {"detail": "Internal server error"}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+    )

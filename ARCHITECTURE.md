@@ -69,7 +69,7 @@ writes (decision 10); hiding S3 inside a repository would hide that decision.
 | `app/api/v1/routes/` | Map HTTP to service calls | import `repositories/` or `db/` |
 | `app/api/v1/router.py` | Mount resource routers under `/api/v1` | contain handlers |
 | `app/api/deps.py` | Build services and their dependencies (the "beans") | contain logic |
-| `app/api/errors.py` | Map domain error base classes to HTTP status codes | know individual errors |
+| `app/api/errors.py` | Map domain error base classes to HTTP status codes; log any other error, return a generic 500 | know individual errors |
 | `app/services/` | Business rules and orchestration of one use case | import FastAPI |
 | `app/parsers/` | Pure functions: VCF and ClinVar validation and parsing | do IO, import other layers except `core/` |
 | `app/storage/` | Only code that reads/writes S3, behind a Protocol; boto3 errors to `FileStorageError` | import FastAPI, hold business rules |
@@ -169,7 +169,7 @@ sequenceDiagram
 
 1. Validation runs before any of our code; bad input never reaches the service.
 2. One session and one transaction per request; any exception rolls everything back.
-3. Domain errors are plain Python exceptions; `app/api/errors.py` maps each base class (not found, conflict, invalid input) to one status code.
+3. Domain errors are plain Python exceptions; `app/api/errors.py` maps each base class (not found, conflict, invalid input) to one status code. Any other exception is logged with its traceback and becomes a 500 with a generic body.
 4. Output always goes through a response schema, never a raw ORM object.
 
 ## 6. Data model
