@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import time
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
@@ -49,6 +50,7 @@ class VcfFileService:
         invalid line rolls back the rows inserted before it. If the commit fails after the write,
         the storage removes the object again on rollback.
         """
+        start = time.perf_counter()
         await require_project(self._projects, project_id)
         extension = require_extension(project_id, filename, VCF_EXTENSIONS)
         vcf_file_id = uuid4()
@@ -70,12 +72,14 @@ class VcfFileService:
                 vcf_file.variant_count += len(batch)
         await self._storage.put(vcf_file.s3_key, file)
         logger.info(
-            "VCF file uploaded vcf_file_id=%s project_id=%s variants=%d samples=%d bytes=%d",
+            "VCF file uploaded vcf_file_id=%s project_id=%s variants=%d samples=%d bytes=%d "
+            "duration_ms=%.1f",
             vcf_file_id,
             project_id,
             vcf_file.variant_count,
             vcf_file.sample_count,
             file.seek(0, os.SEEK_END),
+            (time.perf_counter() - start) * 1000,
         )
         return vcf_file
 

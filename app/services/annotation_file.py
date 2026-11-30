@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import time
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
@@ -41,6 +43,7 @@ class AnnotationFileService:
 
     async def upload(self, project_id: UUID, filename: str, file: BinaryIO) -> AnnotationFileModel:
         """Same order and consistency rules as VcfFileService.upload; only counts are kept."""
+        start = time.perf_counter()
         await require_project(self._projects, project_id)
         extension = require_extension(project_id, filename, ANNOTATION_EXTENSIONS)
         with logged_rejection(project_id):
@@ -64,11 +67,15 @@ class AnnotationFileService:
         await self._annotation_files.add(annotation_file)
         await self._storage.put(annotation_file.s3_key, file)
         logger.info(
-            "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d",
+            "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d "
+            "invalid=%d bytes=%d duration_ms=%.1f",
             annotation_file_id,
             project_id,
             summary.column_format,
             summary.entry_count,
+            summary.invalid_count,
+            file.seek(0, os.SEEK_END),
+            (time.perf_counter() - start) * 1000,
         )
         return annotation_file
 

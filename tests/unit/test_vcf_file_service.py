@@ -57,6 +57,7 @@ async def test_upload_logs_ids_and_counts(
 
     assert f"vcf_file_id={vcf_file.vcf_file_id}" in caplog.text
     assert "variants=3" in caplog.text
+    assert "duration_ms=" in caplog.text
     assert "calls.vcf" not in caplog.text
 
 

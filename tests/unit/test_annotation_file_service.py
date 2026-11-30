@@ -54,6 +54,7 @@ async def test_upload_warns_about_invalid_entries(
 
     assert annotation_file.entry_count == 1
     assert "1 invalid entries" in caplog.text
+    assert "entries=1 invalid=1 bytes=" in caplog.text
 
 
 async def test_upload_unknown_project_raises(annotation_service: AnnotationFileService) -> None:
