@@ -46,7 +46,16 @@ class ClinVarSummary:
 
 
 def parse_clinvar(lines: Iterable[str]) -> ClinVarSummary:
-    """Parse the lines of a ClinVar file, one at a time."""
+    """Parse the lines of a ClinVar file, one at a time.
+
+    A row is a valid entry when it has as many fields as the header, AlleleID, Start and Stop are
+    positive integers with Start <= Stop, and Chromosome is known (not empty, "na" or "-"). Any
+    other non-blank row is skipped and counted as invalid; blank lines are ignored.
+
+    Raises:
+        InvalidFileFormatError: The file is empty, the header matches no known format, or no row
+            is a valid entry.
+    """
     rows = iter(lines)
     first = next(rows, None)
     if first is None:

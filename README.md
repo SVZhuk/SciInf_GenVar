@@ -86,6 +86,10 @@ Upload rules:
 - Every VCF data line is stored. A multi-allelic line gives one variant per ALT allele; a
   reference-only line (`ALT` is `.`) gives one variant with `alt` and `af` null; a repeated
   (`CHROM`, `POS`, `REF`, `ALT`) is stored again, as in the file.
+- A ClinVar row is a valid entry when it has as many fields as the header, `AlleleID`, `Start`
+  and `Stop` are positive integers with `Start` <= `Stop`, and `Chromosome` is known (not empty,
+  `na` or `-`). Other rows are skipped and counted as invalid (the count is logged, only
+  `entry_count` is stored); a file with no valid entry is rejected with 422.
 - Uploading the same file twice is allowed on purpose: each upload gets its own id, row and
   stored object.
 - Every response carries an `X-Request-ID` header (the client's own if it is 1 to 64 characters
