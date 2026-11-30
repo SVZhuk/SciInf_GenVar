@@ -1,12 +1,14 @@
 """Full stack against Postgres: upload, read and delete files, then delete the project."""
 
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
 
 from app.storage.files import InMemoryFileStorage
-from tests.samples import sample_clinvar, sample_vcf
+from tests.samples import sample_clinvar, sample_vcf, vcf_text
 
 pytestmark = pytest.mark.integration
 
@@ -32,3 +34,25 @@ async def test_file_lifecycle(e2e_client: AsyncClient, storage: InMemoryFileStor
     assert deleted.status_code == 204
     assert storage.objects == {}
     assert (await e2e_client.get(f"{base}/vcf/")).status_code == 404
+
+
+@pytest_asyncio.fixture
+async def project_url(e2e_client: AsyncClient) -> AsyncIterator[str]:
+    """A committed project, deleted afterwards so other tests see an empty table."""
+    payload = {"name": f"e2e-{uuid4()}", "lead_scientist": "Rosalind Franklin"}
+    url = f"{PROJECTS}{(await e2e_client.post(PROJECTS, json=payload)).json()['project_id']}"
+    yield url
+    await e2e_client.delete(url)
+
+
+async def test_reference_only_and_repeated_lines_are_stored(
+    e2e_client: AsyncClient, project_url: str
+) -> None:
+    record = "chr1\t100\t.\tA\t.\t.\t.\t."
+    data = vcf_text(record, record).encode()
+
+    vcf = await e2e_client.post(f"{project_url}/vcf/", files={"file": ("ref.vcf", data)})
+
+    assert vcf.json()["variant_count"] == 2
+    detail = await e2e_client.get(f"{project_url}/vcf/{vcf.json()['vcf_file_id']}")
+    assert [(v["alt"], v["af"]) for v in detail.json()["variants"]] == [(None, None), (None, None)]
