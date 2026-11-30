@@ -1,9 +1,11 @@
 import logging
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from app.core.exceptions import ProjectNameConflictError, ProjectNotFoundError
+from app.repositories.project import InMemoryProjectRepository
 from app.schemas.project import ProjectCreate
 from app.services.project import ProjectService
 from app.storage.files import InMemoryFileStorage
@@ -68,3 +70,14 @@ async def test_delete_project_removes_its_files(
     await service.delete_project(project.project_id)
 
     assert list(storage.objects) == [f"projects/{other.project_id}/vcf/b.vcf"]
+
+
+async def test_delete_lost_to_concurrent_delete_raises(
+    service: ProjectService, repository: InMemoryProjectRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await service.create_project(new_project())
+    await repository.delete(project)  # the other request commits first
+    monkeypatch.setattr(repository, "get", AsyncMock(return_value=project))
+
+    with pytest.raises(ProjectNotFoundError):
+        await service.delete_project(project.project_id)

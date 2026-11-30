@@ -30,6 +30,36 @@ async def test_upload_returns_201_with_metadata(client: AsyncClient) -> None:
     }
 
 
+async def test_upload_sets_location_of_new_file(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+
+    response = await client.post(
+        annotation_url(project_id), files={"file": ("clinvar.txt", sample_clinvar())}
+    )
+
+    location = response.headers["location"]
+    assert location.endswith(f"{annotation_url(project_id)}{response.json()['annotation_file_id']}")
+    assert (await client.get(location)).json() == response.json()
+
+
+async def test_get_returns_file_metadata(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    uploaded = await upload(client, annotation_url(project_id), "clinvar.txt", sample_clinvar())
+
+    response = await client.get(f"{annotation_url(project_id)}{uploaded['annotation_file_id']}")
+
+    assert response.status_code == 200
+    assert response.json() == uploaded
+
+
+async def test_get_unknown_file_returns_404(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+
+    response = await client.get(f"{annotation_url(project_id)}{uuid4()}")
+
+    assert response.status_code == 404
+
+
 async def test_upload_unknown_project_returns_404(client: AsyncClient) -> None:
     files = {"file": ("clinvar.txt", sample_clinvar())}
 

@@ -1,5 +1,6 @@
 import gzip
 import logging
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from app.core.exceptions import (
     ProjectNotFoundError,
 )
 from app.parsers.clinvar import ClinVarFormat
+from app.repositories.annotation_file import InMemoryAnnotationFileRepository
 from app.services.annotation_file import AnnotationFileService
 from app.storage.files import InMemoryFileStorage
 from tests.samples import SIMPLIFIED_HEADER, SIMPLIFIED_ROW, clinvar_text, sample_clinvar
@@ -107,3 +109,38 @@ async def test_delete_unknown_file_raises_and_warns(
         await annotation_service.delete_annotation_file(project_id, uuid4())
 
     assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+async def test_get_returns_uploaded_file(
+    annotation_service: AnnotationFileService, project_id: UUID
+) -> None:
+    annotation_file = await annotation_service.upload(project_id, "clinvar.txt", sample_clinvar())
+
+    found = await annotation_service.get_annotation_file(
+        project_id, annotation_file.annotation_file_id
+    )
+
+    assert found is annotation_file
+
+
+async def test_get_unknown_file_raises(
+    annotation_service: AnnotationFileService, project_id: UUID
+) -> None:
+    with pytest.raises(AnnotationFileNotFoundError):
+        await annotation_service.get_annotation_file(project_id, uuid4())
+
+
+async def test_delete_lost_to_concurrent_delete_raises(
+    annotation_service: AnnotationFileService,
+    annotation_repository: InMemoryAnnotationFileRepository,
+    project_id: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    annotation_file = await annotation_service.upload(project_id, "clinvar.txt", sample_clinvar())
+    await annotation_repository.delete(annotation_file)  # the other request commits first
+    monkeypatch.setattr(annotation_repository, "get", AsyncMock(return_value=annotation_file))
+
+    with pytest.raises(AnnotationFileNotFoundError):
+        await annotation_service.delete_annotation_file(
+            project_id, annotation_file.annotation_file_id
+        )

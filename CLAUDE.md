@@ -6,7 +6,8 @@ Gold standard for trainees: clean, minimal, no speculative abstractions.
 Docs: `ARCHITECTURE.md` (living architecture), `docs/week-NN-implementation.md` (weekly guides).
 
 ## Layers (never cross)
-`api/v1/routes/` thin async HTTP → `services/` business rules → `repositories/` sole storage access.
+`api/v1/routes/` thin async HTTP → `services/` business rules → `repositories/` sole database access.
+`storage/` is the sole object-store (S3) access; services orchestrate repositories and storage.
 `schemas/` hold Pydantic DTOs; `models/` hold SQLAlchemy table metadata only (no Session usage).
 `api/deps.py` is DI wiring; `db/` owns engine, lifespan and per-request session; `core/` holds config + logging.
 Routes never import repositories or `db/`; services and repositories never import FastAPI.

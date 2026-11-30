@@ -27,18 +27,22 @@ def decode_lines(data: bytes, gzipped: bool, max_bytes: int) -> list[str]:
         text = data.decode("utf-8-sig")  # drops a byte order mark written by Windows tools
     except UnicodeDecodeError as exc:
         raise InvalidFileFormatError("file is not UTF-8 text") from exc
-    return text.splitlines()
+    if not text:
+        return []
+    # Only LF and CRLF end a line; str.splitlines also splits on form feed, U+2028 and others.
+    return [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")]
 
 
 def _gunzip(data: bytes, max_bytes: int) -> bytes:
     """Decompress at most max_bytes, so a small gzip bomb cannot exhaust memory.
 
     bgzip, the usual VCF compressor, writes many gzip members back to back; read them all.
+    Zero bytes after the last member are padding (like gzip -d, ignore them).
     """
     if not data.startswith(GZIP_MAGIC):
         raise InvalidFileFormatError("file ends with .gz but is not gzip compressed")
     output = bytearray()
-    while data:
+    while data.strip(b"\x00"):
         member = zlib.decompressobj(wbits=GZIP_WBITS)
         try:
             output += member.decompress(data, max_bytes + 1 - len(output))

@@ -1,6 +1,7 @@
 import gzip
 import logging
 import threading
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from app.core.exceptions import (
 )
 from app.parsers.vcf import ParsedVcf, parse_vcf
 from app.repositories.project import InMemoryProjectRepository
+from app.repositories.vcf_file import InMemoryVcfFileRepository
 from app.schemas.project import ProjectCreate
 from app.services.vcf_file import VcfFileService
 from app.storage.files import InMemoryFileStorage
@@ -151,3 +153,17 @@ async def test_upload_parses_in_a_worker_thread(
     await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
 
     assert threads != [threading.get_ident()]
+
+
+async def test_delete_lost_to_concurrent_delete_raises(
+    vcf_service: VcfFileService,
+    vcf_repository: InMemoryVcfFileRepository,
+    project_id: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    await vcf_repository.delete(vcf_file)  # the other request commits first
+    monkeypatch.setattr(vcf_repository, "get", AsyncMock(return_value=vcf_file))
+
+    with pytest.raises(VcfFileNotFoundError):
+        await vcf_service.delete_vcf_file(project_id, vcf_file.vcf_file_id)

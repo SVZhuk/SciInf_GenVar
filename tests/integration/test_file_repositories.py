@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ProjectNotFoundError
 from app.models import AnnotationFileModel, VariantModel, VcfFileModel
 from app.parsers.clinvar import ClinVarFormat
 from app.parsers.vcf import ParsedVariant
@@ -151,3 +152,19 @@ async def test_annotation_add_get_list_delete(
     await annotation_files.delete(annotation_file)
 
     assert await annotation_files.get(project_id, annotation_file.annotation_file_id) is None
+
+
+async def test_delete_twice_reports_missing_row(
+    vcf_files: SqlAlchemyVcfFileRepository, project_id: UUID
+) -> None:
+    vcf_file = await vcf_files.add(new_vcf_file(project_id), [])
+
+    assert await vcf_files.delete(vcf_file) is True
+    assert await vcf_files.delete(vcf_file) is False
+
+
+async def test_add_to_deleted_project_raises_not_found(
+    annotation_files: SqlAlchemyAnnotationFileRepository,
+) -> None:
+    with pytest.raises(ProjectNotFoundError):
+        await annotation_files.add(new_annotation_file(uuid4()))

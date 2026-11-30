@@ -65,6 +65,17 @@ class AnnotationFileService:
         await require_project(self._projects, project_id)
         return await self._annotation_files.list_for_project(project_id)
 
+    async def get_annotation_file(
+        self, project_id: UUID, annotation_file_id: UUID
+    ) -> AnnotationFileModel:
+        return await require_file(
+            self._projects,
+            self._annotation_files,
+            project_id,
+            annotation_file_id,
+            AnnotationFileNotFoundError,
+        )
+
     async def delete_annotation_file(self, project_id: UUID, annotation_file_id: UUID) -> None:
         annotation_file = await require_file(
             self._projects,
@@ -73,7 +84,11 @@ class AnnotationFileService:
             annotation_file_id,
             AnnotationFileNotFoundError,
         )
-        await self._annotation_files.delete(annotation_file)
+        if not await self._annotation_files.delete(annotation_file):
+            logger.warning(
+                "Annotation file deleted concurrently annotation_file_id=%s", annotation_file_id
+            )
+            raise AnnotationFileNotFoundError(annotation_file_id)
         await self._storage.delete(annotation_file.s3_key)
         logger.info(
             "Annotation file deleted annotation_file_id=%s project_id=%s",

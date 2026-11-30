@@ -19,7 +19,7 @@ async def test_project_lifecycle(e2e_client: AsyncClient) -> None:
     project = created.json()
     assert project in (await e2e_client.get(URL)).json()
 
-    deleted = await e2e_client.delete(f"{URL}{project['project_id']}/")
+    deleted = await e2e_client.delete(f"{URL}{project['project_id']}")
 
     assert deleted.status_code == 204
     assert project not in (await e2e_client.get(URL)).json()

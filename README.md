@@ -29,7 +29,7 @@ Python 3.15, Poetry 2.x, Docker with Compose v2, git.
 docker compose up --build
 ```
 
-Starts Postgres and a local S3 (moto server, bucket created by `s3-init`), applies migrations,
+Starts Postgres and a local S3 (moto server, creates the bucket at startup), applies migrations,
 then serves the API on http://127.0.0.1:8000 (interactive docs: http://127.0.0.1:8000/docs).
 Local S3 keeps objects in memory: they are gone after `docker compose down`.
 
@@ -38,7 +38,7 @@ Local S3 keeps objects in memory: they are gone after `docker compose down`.
 ```bash
 poetry install
 cp .env.example .env
-docker compose up -d db s3-init        # s3-init starts s3 and creates the bucket
+docker compose up -d db s3             # s3 creates the bucket at startup
 poetry run alembic upgrade head
 poetry run uvicorn app.main:create_app --factory --reload --env-file .env
 poetry run pre-commit install
@@ -68,13 +68,14 @@ Rebuild the image (`docker compose up --build`) after adding a migration.
 |---|---|---|---|
 | POST | /api/v1/projects/ | 201 | 409, 422 |
 | GET | /api/v1/projects/ | 200 | |
-| DELETE | /api/v1/projects/{project_id}/ | 204 | 404, 422 |
+| DELETE | /api/v1/projects/{project_id} | 204 | 404, 422 |
 | POST | /api/v1/projects/{project_id}/vcf/ (multipart `file`: .vcf, .vcf.gz) | 201 + Location | 404, 413, 422 |
 | GET | /api/v1/projects/{project_id}/vcf/ | 200 | 404 |
 | GET | /api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset= | 200 | 404, 422 |
 | DELETE | /api/v1/projects/{project_id}/vcf/{vcf_id} | 204 | 404 |
-| POST | /api/v1/projects/{project_id}/annotation/ (multipart `file`: .txt, .tsv, optionally .gz) | 201 | 404, 413, 422 |
+| POST | /api/v1/projects/{project_id}/annotation/ (multipart `file`: .txt, .tsv, optionally .gz) | 201 + Location | 404, 413, 422 |
 | GET | /api/v1/projects/{project_id}/annotation/ | 200 | 404 |
+| GET | /api/v1/projects/{project_id}/annotation/{annotation_id} | 200 | 404 |
 | DELETE | /api/v1/projects/{project_id}/annotation/{annotation_id} | 204 | 404 |
 | GET | /health | 200 | |
 

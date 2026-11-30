@@ -29,6 +29,23 @@ def test_decode_lines_plain_text() -> None:
     assert decode_lines(b"a\nb\r\n", False, LIMIT) == ["a", "b"]
 
 
+@pytest.mark.parametrize("separator", ["\x0c", "\x1c", "\x85", "\u2028", "\u2029"])
+def test_decode_lines_splits_only_on_line_feed(separator: str) -> None:
+    data = f"a{separator}b\nc\n".encode()
+
+    assert decode_lines(data, False, LIMIT) == [f"a{separator}b", "c"]
+
+
+def test_decode_lines_empty_file() -> None:
+    assert decode_lines(b"", False, LIMIT) == []
+
+
+def test_decode_lines_ignores_zero_padding_after_gzip() -> None:
+    data = gzip.compress(b"a\n") + b"\x00" * 512
+
+    assert decode_lines(data, True, LIMIT) == ["a"]
+
+
 def test_decode_lines_gzip() -> None:
     assert decode_lines(gzip.compress(b"a\nb\n"), True, LIMIT) == ["a", "b"]
 

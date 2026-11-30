@@ -52,7 +52,7 @@ flowchart TB
     R["api/v1/routes/<br/>HTTP handlers"] --> S["services/<br/>business rules"]
     R -. validates with .-> SC["schemas/<br/>Pydantic DTOs"]
     D["api/deps.py<br/>DI wiring"] -. builds .-> S
-    S --> RP["repositories/<br/>storage access"]
+    S --> RP["repositories/<br/>database access"]
     S --> ST["storage/files.py<br/>file storage"]
     S --> P["parsers/<br/>VCF, ClinVar (pure)"]
     RP --> M["models/<br/>SQLAlchemy tables"]
@@ -60,7 +60,9 @@ flowchart TB
     ST --> S3[(S3)]
 ```
 
-Dependencies point one way: routes to services to repositories. Nothing imports "upwards".
+Dependencies point one way: routes to services to repositories and storage. Nothing imports
+"upwards". Postgres and S3 cannot share a transaction, so the service decides the order of the two
+writes (decision 10); hiding S3 inside a repository would hide that decision.
 
 | Package | Responsibility | Must not |
 |---|---|---|
@@ -70,8 +72,8 @@ Dependencies point one way: routes to services to repositories. Nothing imports 
 | `app/api/errors.py` | Map domain error base classes to HTTP status codes | know individual errors |
 | `app/services/` | Business rules and orchestration of one use case | import FastAPI |
 | `app/parsers/` | Pure functions: VCF and ClinVar validation and parsing | do IO, import other layers except `core/` |
-| `app/storage/` | File storage (S3) behind a Protocol | import FastAPI, hold business rules |
-| `app/repositories/` | Only code that reads/writes storage; DB errors to domain errors | import FastAPI, hold business rules |
+| `app/storage/` | Only code that reads/writes S3, behind a Protocol; boto3 errors to `FileStorageError` | import FastAPI, hold business rules |
+| `app/repositories/` | Only code that reads/writes the database; DB errors to domain errors | import FastAPI, hold business rules |
 | `app/schemas/` | API contract (what clients send and receive) | know about storage |
 | `app/models/` | Table definitions | open sessions, run queries |
 | `app/db/` | Engine lifecycle, one session per request | contain business rules |
@@ -276,21 +278,25 @@ Design decisions:
 | GET | `/health` | 200 `{"status": "ok"}` | | **[done]** |
 | POST | `/api/v1/projects/` | 201 `ProjectRead` | 409 name exists, 422 | **[done]** |
 | GET | `/api/v1/projects/` | 200 `list[ProjectRead]`, oldest first | | **[done]** |
-| DELETE | `/api/v1/projects/{project_id}/` | 204 | 404, 422 bad UUID | **[done]** |
-| GET | `/api/v1/projects/{project_id}/` | 200 | 404 | **[planned]** |
+| DELETE | `/api/v1/projects/{project_id}` | 204 | 404, 422 bad UUID | **[done]** |
+| GET | `/api/v1/projects/{project_id}` | 200 | 404 | **[planned]** |
 | POST | `/api/v1/projects/{project_id}/complete/` | 200, sets `completed_at` | 404, 409 already completed | **[planned]** |
 | POST | `/api/v1/projects/{project_id}/vcf/` | 201 `VcfFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/vcf/` | 200 `list[VcfFileRead]` | 404 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset=` | 200 `VcfFileDetail` (metadata + variant page) | 404, 422 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/vcf/{vcf_id}` | 204 | 404 | **[done]** |
-| POST | `/api/v1/projects/{project_id}/annotation/` | 201 `AnnotationFileRead`, multipart `file` | 404, 413, 422 | **[done]** |
+| POST | `/api/v1/projects/{project_id}/annotation/` | 201 `AnnotationFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/annotation/` | 200 `list[AnnotationFileRead]` | 404 | **[done]** |
+| GET | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 200 `AnnotationFileRead` | 404 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 204 | 404 | **[done]** |
 | GET | `/api/v1/vcf-files/{vcf_file_id}/variants/?chrom=&start=&end=&gene=&limit=&offset=` | 200 page | 404, 422 | **[planned]** |
 | GET | `/api/v1/projects/{project_id}/summary/` | 200 counts by chrom, consequence, significance | 404 | **[planned]** |
 
-Conventions: paths exactly as specified (collections end with a slash, week 2 item paths do not), `/api/v1` version prefix,
-201 for create, 204 for delete, 404 for unknown ids, 409 for conflicts, 422 left to Pydantic.
+Conventions: collection paths end with a slash, item paths do not (the week 1 project delete moved
+from `/{project_id}/` to `/{project_id}` in week 2; FastAPI answers the old path with a 307
+redirect). `/api/v1` version prefix, 201 for create with a `Location` header that a GET resolves,
+204 for delete, 404 for unknown ids (also when a concurrent request deleted the row first), 409 for
+conflicts, 422 left to Pydantic.
 Lists will get `limit`/`offset` pagination once they can grow large (variants first).
 
 ## 8. Cross-cutting concerns
@@ -362,7 +368,7 @@ documented error status.
 | 7 | Settings injected into `create_app` | Tests never depend on `.env`; no import-time side effects |
 | 8 | Python 3.15, the latest stable release | Same version locally, in Docker and in CI |
 | 9 | Parse uploads synchronously, 201, no status column | KISS for files up to 50 MB; a queue can come when needed |
-| 10 | Upload: flush rows, then write S3. Delete: delete rows, commit, then delete S3 (`AfterCommit`) | No row ever points at a missing file; the only leftover case is a harmless orphaned object, logged at ERROR |
+| 10 | Upload: flush rows, then write S3. Delete: delete rows, commit, then delete S3 (`AfterCommit`). Services orchestrate both stores | No row ever points at a missing file; the only leftover case is a harmless orphaned object, logged at ERROR |
 | 11 | One `variants` row per ALT allele with its own `af` | (`chrom`, `pos`, `ref`, `alt`) identifies a variant; AF filters are plain SQL |
 | 12 | Hand-written VCF and ClinVar parsers | No C extensions; explicit, tested rules with line numbers in errors |
 | 13 | ClinVar full format = `AlleleID` first, at least 32 columns, required columns present | NCBI appends columns over time (40 in 2026); the simplified 12-column format is exact |
@@ -373,6 +379,9 @@ documented error status.
 | 18 | `Content-Length` checked in a middleware before the body is read | Starlette spools multipart bodies to disk before the route runs |
 | 19 | Domain errors subclass `NotFoundError`, `ConflictError` or `InvalidInputError`; one handler per base class | Routes stay thin; a new error needs no HTTP code; `FileStorageError` stays a 500 |
 | 20 | File models share `ProjectFileMixin`; `file_id` is a `synonym` of each primary key | Generic repository code without renaming columns, so no migration and no API change |
+| 21 | Races mapped in the repository: delete by statement with `RETURNING` (no row means 404), a foreign key violation on a file insert means the project is gone (404) | Two requests on the same row get 204 and 404, never a 500 from `StaleDataError` or `IntegrityError` |
+| 22 | Lines split on LF and CRLF only; zero padding after the last gzip member ignored | `str.splitlines` also splits on form feed and U+2028, which text fields may contain |
+| 23 | Local S3 creates its bucket at startup (`scripts/moto_server.py`) | moto keeps everything in memory; a one-off init container would leave a restarted `s3` without a bucket |
 
 ## 10. Changelog by week
 
@@ -385,7 +394,10 @@ tests (coverage about 98%), pre-commit, GitHub Actions CI.
 ### Week 2
 `vcf_files`, `variants`, `annotation_files` tables and migration; VCF parser (multi-allelic split,
 AF per allele, gzip/bgzip) and ClinVar parser (full and simplified formats); S3 file storage with
-moto server in Compose; VCF upload/list/get/delete and annotation upload/list/delete endpoints;
+moto server in Compose; VCF upload/list/get/delete and annotation upload/list/get/delete endpoints;
 project and file deletes remove S3 objects after the commit. Refactor: domain error hierarchy
 mapped in one handler (`api/errors.py`), `UploadDep`, shared file code (`ProjectFileMixin`,
-`ProjectFileRepository[M]`, `services/project_files.py`, `ProjectFileRead`); 193 tests, coverage about 99%.
+`ProjectFileRepository[M]`, `services/project_files.py`, `ProjectFileRead`). Review fixes: delete and
+upload races map to 404, project delete path without trailing slash, annotation `Location` and
+GET by id, line splitting and gzip padding, bucket created by the local S3 at startup; 214 tests,
+coverage about 99%.

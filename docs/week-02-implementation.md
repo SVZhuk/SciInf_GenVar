@@ -35,7 +35,8 @@ commit once the step works.
 ## Definition of done
 
 - [ ] `docker compose up --build` starts db, local S3, runs migrations, serves the API on :8000
-- [ ] All seven new endpoints return the documented status codes
+- [ ] All eight new endpoints return the documented status codes (the seven of the task plus the
+  annotation GET that the upload `Location` points to)
 - [ ] Uploading a `.vcf` or `.vcf.gz` file stores one `variants` row per ALT allele, with `af`
 - [ ] Deleting a VCF file, an annotation file or a project removes its rows and its S3 objects
 - [ ] `alembic upgrade head`, `alembic check`, `alembic downgrade base` all run cleanly
@@ -61,6 +62,8 @@ commit once the step works.
 | Local S3 is moto server in Docker Compose | MinIO no longer publishes Docker images; moto is already the test fake, so one tool covers both |
 | Domain errors map to HTTP in one place (`app/api/errors.py`) | Routes stay free of `try/except`; every error body has the same shape |
 | VCF and annotation files share one generic repository, model mixin and schema base | Two file types already repeat the same code; a third one only adds what differs |
+| Services call both the repositories (Postgres) and `storage/` (S3) | The two stores cannot share a transaction, so the order of the writes is a business decision; it stays visible in the service instead of hidden in a repository |
+| Races end in 404, not 500 | Two deletes of one row, or an upload into a project deleted at the same moment, are normal under load; the repository turns them into the domain not-found error |
 
 ### The ClinVar formats
 
@@ -215,6 +218,11 @@ flowchart LR
   500 into a 422.
 - `utf-8-sig` decodes UTF-8 and drops a byte order mark if there is one (Excel and other Windows
   tools write it); otherwise the first line would not start with `##fileformat` or `AlleleID`.
+- Lines end only at LF or CRLF. `str.splitlines` also splits on form feed, `\x1c` to `\x1e`,
+  U+0085, U+2028 and U+2029, which a VCF INFO value or a ClinVar `Name` may contain; one record
+  would become two and fail with a wrong line number.
+- Zero bytes after the last gzip member are padding (block-padded transfers write them); `_gunzip`
+  stops there like `gzip -d` instead of reporting corrupt data.
 
 ## Step 4. VCF parser
 
@@ -510,7 +518,7 @@ classDiagram
 | Class | What it implements |
 |---|---|
 | `ProjectFileRepository[M]` | The Protocol services depend on |
-| `SqlAlchemyProjectFileRepository[M]` | `list_for_project`, `get`, `delete`, and `_insert` (add + flush). A subclass only sets the class attribute `model` |
+| `SqlAlchemyProjectFileRepository[M]` | `list_for_project`, `get`, `delete`, and `_insert` (add + flush). `delete` returns `False` when no row was deleted; `_insert` turns a foreign key violation into `ProjectNotFoundError`. A subclass only sets the class attribute `model` |
 | `InMemoryProjectFileRepository[M]` | The same methods over a dict of dicts (project id, then file id); `_insert` stamps `uploaded_at` the way Postgres would |
 
 `app/repositories/vcf_file.py` and `app/repositories/annotation_file.py` keep only what differs:
@@ -529,6 +537,14 @@ classDiagram
   overrides `delete` to drop the file's variants too (the cascade Postgres does for real).
 - `list_variants` orders by `variant_id`, which is file order, so `limit` and `offset` pages are
   stable.
+- `delete` runs `DELETE ... RETURNING` instead of `session.delete(item)`. Two requests can both
+  load the row; the second one then deletes 0 rows, and `session.delete` would raise
+  `StaleDataError` (a 500). With `RETURNING` the repository reports `False` and the service raises
+  the not-found error (404). `SqlAlchemyProjectRepository.delete` works the same way.
+- An upload can pass `require_project` while another request deletes the project. Postgres then
+  rejects the file row with a foreign key violation (SQLSTATE 23503); `project_id` is the only
+  foreign key of a file row, so `_insert` raises `ProjectNotFoundError` (404) instead of letting
+  `IntegrityError` through as a 500.
 
 ## Step 9. Services
 
@@ -549,7 +565,7 @@ The services then read as a list of use cases:
 |---|---|
 | `ProjectService` (`services/project.py`) | `create_project`, `list_projects`, `delete_project` (now also `storage.delete_prefix(project_prefix(...))`, since the cascade only covers database rows) |
 | `VcfFileService` (`services/vcf_file.py`) | `upload`, `list_vcf_files`, `get_vcf_file`, `delete_vcf_file` |
-| `AnnotationFileService` (`services/annotation_file.py`) | `upload` (also warns about `invalid_count`), `list_annotation_files`, `delete_annotation_file` |
+| `AnnotationFileService` (`services/annotation_file.py`) | `upload` (also warns about `invalid_count`), `list_annotation_files`, `get_annotation_file`, `delete_annotation_file` |
 
 The upload use case, in order:
 
@@ -587,6 +603,10 @@ loop keeps answering other requests and `/health`.
 Deletes are the other way round: the rows are deleted (flushed) at once, the S3 objects only
 after the commit, through `DeleteAfterCommitStorage` (step 7). If the commit fails, rows and files
 both survive, so the database never points at a missing file.
+
+Every delete use case checks the result of `repository.delete`: `False` means a concurrent
+request deleted the row first, so the service logs a WARNING and raises the same not-found error
+as for an unknown id. No S3 delete is queued in that case; the winning request queued it.
 
 Logging, as set up in week 1:
 
@@ -655,7 +675,8 @@ inside dependencies are covered too.
 | File | Handlers |
 |---|---|
 | `app/api/v1/routes/vcf_files.py` | `upload_vcf_file`, `list_vcf_files`, `get_vcf_file`, `delete_vcf_file` |
-| `app/api/v1/routes/annotation_files.py` | `upload_annotation_file`, `list_annotation_files`, `delete_annotation_file` |
+| `app/api/v1/routes/annotation_files.py` | `upload_annotation_file`, `list_annotation_files`, `get_annotation_file`, `delete_annotation_file` |
+| `app/api/v1/routes/projects.py` | `delete_project` path changes from `/{project_id}/` to `/{project_id}` |
 | `app/api/v1/router.py` | Includes both new routers next to `projects` |
 
 Each handler is one service call plus `Schema.model_validate(...)`; no `try/except`. The return
@@ -673,32 +694,36 @@ then call `register_error_handlers(app)`. The
 | GET | `/api/v1/projects/{project_id}/vcf/` | 200 `list[VcfFileRead]` | 404 project |
 | GET | `/api/v1/projects/{project_id}/vcf/{vcf_id}?limit=100&offset=0` | 200 `VcfFileDetail` | 404, 422 bad UUID or paging |
 | DELETE | `/api/v1/projects/{project_id}/vcf/{vcf_id}` | 204 | 404 |
-| POST | `/api/v1/projects/{project_id}/annotation/` (multipart field `file`) | 201 `AnnotationFileRead` | 404, 413, 422 |
+| POST | `/api/v1/projects/{project_id}/annotation/` (multipart field `file`) | 201 `AnnotationFileRead` + `Location` | 404, 413, 422 |
 | GET | `/api/v1/projects/{project_id}/annotation/` | 200 `list[AnnotationFileRead]` | 404 |
+| GET | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 200 `AnnotationFileRead` | 404 |
 | DELETE | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 204 | 404 |
 
-- Paths are exactly as the task specifies: collection paths end with a slash, item paths do not.
+- Collection paths end with a slash, item paths do not, as in the task for week 2. The week 1
+  project delete `/{project_id}/` is an item path, so it becomes `/{project_id}`: one rule for the
+  whole API. A client still calling the old path gets a 307 redirect from FastAPI
+  (`redirect_slashes`), but some clients drop the body or the auth header on a redirect, so the
+  tests use the new path.
 - `UploadFile` (inside `get_upload`) makes FastAPI read the `file` field of a
   `multipart/form-data` body; a request without it is a 422 before our code runs.
-- The upload sets `Location` to the URL of the new resource (REST convention for 201), built with
-  `request.url_for("get_vcf_file", ...)` from the name of the GET route, so the two cannot drift
-  apart.
+- Both uploads set `Location` to the URL of the new resource (REST convention for 201), built with
+  `request.url_for("get_vcf_file", ...)` or `request.url_for("get_annotation_file", ...)` from the
+  name of the GET route, so the two cannot drift apart. A `Location` must resolve, which is why the
+  annotation files get a GET by id although the task does not list one.
 - `limit` is between 1 and 1000: a VCF can hold millions of variants, and one response must not.
 - `ProjectNotFoundError` and the file-not-found errors both map to 404: from the client's view
   the resource at that path does not exist either way. The `detail` says which one.
 
 ## Step 11. Docker Compose: local S3
 
-`docker-compose.yml` adds two services and one shared block:
+`docker-compose.yml` adds one service and one shared block:
 
 ```mermaid
 flowchart LR
-    s3["s3<br/>moto server :5000<br/>published 127.0.0.1:9000"] --> init["s3-init<br/>one-off: create bucket"]
+    s3["s3<br/>moto server :5000, creates the bucket<br/>published 127.0.0.1:9000"] -- healthy --> api
     db[(db)] --> migrate[migrate]
-    init --> api
     migrate --> api["api<br/>S3_ENDPOINT_URL=http://s3:5000"]
-    cred["x-local-s3-credentials<br/>fake keys"] -.-> init
-    cred -.-> api
+    cred["x-local-s3-credentials<br/>fake keys"] -.-> api
 ```
 
 - `s3` runs moto in server mode. It keeps objects in memory: they are gone after
@@ -707,11 +732,14 @@ flowchart LR
 - `s3` starts through `scripts/moto_server.py` (mounted read-only) instead of the image's
   `moto_server`: `AccessLogRequestHandler` replaces the werkzeug access line with the API format,
   `GET /moto-api/ -> 200 (0.5 ms)` under logger `moto.request`, without query strings, 4xx at
-  WARNING and 5xx at ERROR.
-- `s3-init` is a one-off container that creates the bucket, like `migrate` for the schema; `api`
-  waits until both have exited successfully.
-- `x-local-s3-credentials` holds fake keys (moto accepts any) and is merged only into `api` and
-  `s3-init`; `migrate` never talks to S3 and does not get them. On AWS no keys exist at all: the
+  WARNING and 5xx at ERROR. The timer starts in `parse_request`, which also runs for a malformed
+  request line, and `path` may be unset then; the log line shows `-` instead of crashing.
+- `moto_server.py` creates the bucket named by `S3_BUCKET` in the moto backend before it starts
+  serving. A one-off init container (like `migrate` for the schema) would run only at
+  `docker compose up`: after `docker compose restart s3` the in-memory bucket would be gone and every
+  upload a 500 `NoSuchBucket`. `api` waits until `s3` is healthy.
+- `x-local-s3-credentials` holds fake keys (moto accepts any) and is merged only into `api`;
+  `migrate` never talks to S3 and does not get them. On AWS no keys exist at all: the
   ECS task role provides temporary credentials.
 
 ### Test data for trying it by hand
@@ -760,7 +788,7 @@ curl -s "http://127.0.0.1:8000/api/v1/projects/$P/vcf/"
 curl -s -F file=@datasets/variant_summary_head.txt http://127.0.0.1:8000/api/v1/projects/$P/annotation/
 curl -s -F file=@datasets/rejected/bad_af.vcf http://127.0.0.1:8000/api/v1/projects/$P/vcf/   # 422
 curl -s "http://127.0.0.1:9000/gva-files?list-type=2"     # the objects in local S3
-curl -s -o /dev/null -w "%{http_code}\n" -X DELETE http://127.0.0.1:8000/api/v1/projects/$P/  # 204
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE http://127.0.0.1:8000/api/v1/projects/$P   # 204
 docker compose down
 ```
 
@@ -768,7 +796,7 @@ To run the API with Poetry instead, start only the services it needs. `--env-fil
 whole `.env` into the process environment, which is where boto3 looks for credentials:
 
 ```bash
-docker compose up -d db s3-init
+docker compose up -d db s3
 poetry run alembic upgrade head
 poetry run uvicorn app.main:create_app --factory --reload --env-file .env
 ```
@@ -798,16 +826,16 @@ What each test file covers (one behaviour per test):
 
 | File | Behaviours |
 |---|---|
-| `tests/unit/test_text_parser.py` | extension match and case, filename length, plain and gzip decode, multi-member gzip, gzip bomb limit, NUL / bad UTF-8 / fake gzip rejected, byte order mark dropped |
+| `tests/unit/test_text_parser.py` | extension match and case, filename length, plain and gzip decode, multi-member gzip, zero padding after gzip, split on LF only (form feed, U+2028 stay inside a line), empty file, gzip bomb limit, NUL / bad UTF-8 / fake gzip rejected, byte order mark dropped |
 | `tests/unit/test_vcf_parser.py` | multi-allelic split with AF per allele, `AF=.`, flags in INFO, sample count, each rejection rule with its line number, duplicates, symbolic and breakend ALT, NaN and inf |
 | `tests/unit/test_clinvar_parser.py` | both formats detected, header with and without `#`, newer full header with extra columns, invalid rows counted, empty file and no valid entries rejected |
-| `tests/unit/test_vcf_file_service.py`, `test_annotation_file_service.py` | stored metadata and file, server-built key, gzip, logs ids not filenames, unknown project, bad name and content with WARNING, delete, scoping to the project |
-| `tests/unit/test_project_service.py` | `delete_project` removes the project prefix from storage |
-| `tests/unit/test_in_memory_file_repositories.py` | ids and timestamps assigned, `get` scoped to the project, delete removes the file (and its variants) |
-| `tests/unit/test_file_storage.py` | `S3FileStorage` against `mock_aws()`: put, delete, paginated prefix delete, partial failure raises; `DeleteAfterCommitStorage` defers deletes and logs an orphan |
+| `tests/unit/test_vcf_file_service.py`, `test_annotation_file_service.py` | stored metadata and file, server-built key, gzip, logs ids not filenames, unknown project, bad name and content with WARNING, get, delete, delete lost to a concurrent delete, scoping to the project |
+| `tests/unit/test_project_service.py` | `delete_project` removes the project prefix from storage; a delete lost to a concurrent delete raises not found |
+| `tests/unit/test_in_memory_file_repositories.py` | ids and timestamps assigned, `get` scoped to the project, delete removes the file (and its variants), a second delete reports `False` |
+| `tests/unit/test_file_storage.py` | `S3FileStorage` against `mock_aws()`: put, delete, paginated prefix delete, partial failure raises, put and delete errors become `FileStorageError`; `DeleteAfterCommitStorage` defers deletes and logs an orphan |
 | `tests/unit/test_errors.py` | every concrete `DomainError` has a status in `STATUS_BY_ERROR`; `FileStorageError` is not a client error |
-| `tests/api/test_vcf_files.py`, `test_annotation_files.py` | every status code in the table of step 10, `Location` header, paging limits, 413 from the header and from the body |
-| `tests/integration/test_file_repositories.py` | batched insert (`INSERT_BATCH_SIZE + 1` rows, so the partial last batch runs), jsonb round trip, a 10 kb REF allele, cascade project to files to variants |
+| `tests/api/test_vcf_files.py`, `test_annotation_files.py` | every status code in the table of step 10, `Location` header that a GET resolves, paging limits, 413 from the header and from the body |
+| `tests/integration/test_file_repositories.py` | batched insert (`INSERT_BATCH_SIZE + 1` rows, so the partial last batch runs), jsonb round trip, a 10 kb REF allele, cascade project to files to variants, a second delete reports `False`, an insert into a missing project raises `ProjectNotFoundError` |
 | `tests/integration/test_files_e2e.py` | upload, list, get, delete over HTTP on real Postgres |
 | `tests/integration/test_unit_of_work.py` | after-commit actions run after a commit and are dropped when the request raises |
 
@@ -828,15 +856,16 @@ docker compose up -d test_db
 poetry run python scripts/check.py         # everything, fails below 80% line coverage
 ```
 
-Expected: 193 passed, total coverage around 99% (around 92% without the integration tests).
+Expected: 214 passed, total coverage around 99% (around 92% without the integration tests).
 
 CI needs no change: the new dependencies come from `poetry.lock`, the S3 tests use moto in
 process, and the integration tests replace S3 with the in-memory storage.
 
 ## Step 13. README.md
 
-Update the scope line, the branch table, the run instructions (Compose now starts `s3` and
-`s3-init`) and the API table (the seven new endpoints from step 10). Add a "Test data" section: how
+Update the scope line, the branch table, the run instructions (Compose now starts `s3`, which
+creates the bucket) and the API table (the eight new endpoints from step 10, and the project delete
+without a trailing slash). Add a "Test data" section: how
 to run `scripts/generate_test_datasets.sh` and a table of each file with its endpoint and expected
 status.
 
@@ -860,8 +889,8 @@ git push                                                          # watch CI go 
 | `RuntimeError: Form data requires "python-multipart" to be installed` | Dependency missing | `poetry add python-multipart` |
 | 422 `field required` on upload | Field name is not `file`, or JSON was sent | `curl -F file=@calls.vcf ...` (multipart) |
 | 500 with `NoCredentialsError` | API run with Poetry without AWS variables | `--env-file .env` (step 11) |
-| 500 with `NoSuchBucket` | Local S3 restarted (in-memory) or `s3-init` did not run | `docker compose up -d s3-init` |
-| 500 with `EndpointConnectionError` | `S3_ENDPOINT_URL` wrong or `s3` not running | `docker compose up -d s3-init`; locally use `http://localhost:9000`, in Compose `http://s3:5000` |
+| 500 with `NoSuchBucket` | `S3_BUCKET` of the API differs from the one `s3` created | Use the same `S3_BUCKET` for both (Compose passes one value to both services) |
+| 500 with `EndpointConnectionError` | `S3_ENDPOINT_URL` wrong or `s3` not running | `docker compose up -d s3`; locally use `http://localhost:9000`, in Compose `http://s3:5000` |
 | Integration tests call real S3 | App built without the storage override | Use the `e2e_client` fixture |
 | A domain error comes back as 500 | The new exception does not inherit from `NotFoundError`, `ConflictError` or `InvalidInputError` | Subclass the right base; `tests/unit/test_errors.py` catches it |
 | `alembic check` reports changes after adding `ProjectFileMixin` | Column type, index or default differs from the original model | Keep the mixin columns exactly as the migration created them |

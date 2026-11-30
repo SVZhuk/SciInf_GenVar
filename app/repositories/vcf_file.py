@@ -76,6 +76,6 @@ class InMemoryVcfFileRepository(InMemoryProjectFileRepository[VcfFileModel]):
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
         return self._variants.get(vcf_file_id, [])[offset : offset + limit]
 
-    async def delete(self, item: VcfFileModel) -> None:
-        await super().delete(item)
-        del self._variants[item.vcf_file_id]
+    async def delete(self, item: VcfFileModel) -> bool:
+        self._variants.pop(item.vcf_file_id, None)
+        return await super().delete(item)

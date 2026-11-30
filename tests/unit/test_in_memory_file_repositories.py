@@ -79,3 +79,12 @@ async def test_annotation_delete(annotation_repository: InMemoryAnnotationFileRe
     await annotation_repository.delete(annotation_file)
 
     assert await annotation_repository.list_for_project(annotation_file.project_id) == []
+
+
+async def test_delete_twice_reports_missing_row(
+    vcf_repository: InMemoryVcfFileRepository,
+) -> None:
+    vcf_file = await vcf_repository.add(new_vcf_file(), [VARIANT])
+
+    assert await vcf_repository.delete(vcf_file) is True
+    assert await vcf_repository.delete(vcf_file) is False

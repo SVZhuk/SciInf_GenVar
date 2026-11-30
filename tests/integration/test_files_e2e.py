@@ -27,7 +27,7 @@ async def test_file_lifecycle(e2e_client: AsyncClient, storage: InMemoryFileStor
     assert len(detail.json()["variants"]) == 3
     assert len(storage.objects) == 2
 
-    deleted = await e2e_client.delete(f"{base}/")
+    deleted = await e2e_client.delete(base)
 
     assert deleted.status_code == 204
     assert storage.objects == {}

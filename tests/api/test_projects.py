@@ -83,7 +83,7 @@ async def test_list_projects_empty(client: AsyncClient) -> None:
 async def test_delete_project_return_204(client: AsyncClient) -> None:
     project_id = (await client.post(URL, json=new_project())).json()["project_id"]
 
-    response = await client.delete(f"{URL}{project_id}/")
+    response = await client.delete(f"{URL}{project_id}")
 
     assert response.status_code == 204
     assert response.content == b""
@@ -91,13 +91,13 @@ async def test_delete_project_return_204(client: AsyncClient) -> None:
 
 
 async def test_delete_unknown_project_returns_404(client: AsyncClient) -> None:
-    response = await client.delete(f"{URL}{uuid4()}/")
+    response = await client.delete(f"{URL}{uuid4()}")
 
     assert response.status_code == 404
 
 
 async def test_delete_invalid_uuid_returns_422(client: AsyncClient) -> None:
-    response = await client.delete(f"{URL}not-a-uuid/")
+    response = await client.delete(f"{URL}not-a-uuid")
 
     assert response.status_code == 422
 
@@ -115,7 +115,7 @@ async def test_request_is_logged_without_query_string(
 async def test_client_error_is_logged_as_warning(
     client: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    await client.delete(f"{URL}{uuid4()}/")
+    await client.delete(f"{URL}{uuid4()}")
 
     assert any(
         record.name == "app.request" and record.levelno == logging.WARNING

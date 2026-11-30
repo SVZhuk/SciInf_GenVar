@@ -4,16 +4,25 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ProjectNotFoundError
 from app.models.project_file import ProjectFileMixin
+
+FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
+
+
+def _is_missing_project(exc: IntegrityError) -> bool:
+    """project_id is the only foreign key of a file row."""
+    return getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION_SQLSTATE
 
 
 class ProjectFileRepository[M: ProjectFileMixin](Protocol):
     async def list_for_project(self, project_id: UUID) -> list[M]: ...
     async def get(self, project_id: UUID, file_id: UUID) -> M | None: ...
-    async def delete(self, item: M) -> None: ...
+    async def delete(self, item: M) -> bool: ...
 
 
 class SqlAlchemyProjectFileRepository[M: ProjectFileMixin]:
@@ -37,13 +46,24 @@ class SqlAlchemyProjectFileRepository[M: ProjectFileMixin]:
             )
         )
 
-    async def delete(self, item: M) -> None:
-        await self._session.delete(item)
-        await self._session.flush()
+    async def delete(self, item: M) -> bool:
+        """False if the row is already gone (a concurrent request deleted it first)."""
+        deleted = await self._session.scalar(
+            delete(self.model)
+            .where(self.model.file_id == item.file_id)
+            .returning(self.model.file_id)
+        )
+        return deleted is not None
 
     async def _insert(self, item: M) -> None:
+        """The project can be deleted between the service's check and this insert."""
         self._session.add(item)
-        await self._session.flush()
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            if _is_missing_project(exc):
+                raise ProjectNotFoundError(item.project_id) from exc
+            raise
 
 
 class InMemoryProjectFileRepository[M: ProjectFileMixin]:
@@ -58,8 +78,8 @@ class InMemoryProjectFileRepository[M: ProjectFileMixin]:
     async def get(self, project_id: UUID, file_id: UUID) -> M | None:
         return self._files.get(project_id, {}).get(file_id)
 
-    async def delete(self, item: M) -> None:
-        del self._files[item.project_id][item.file_id]
+    async def delete(self, item: M) -> bool:
+        return self._files.get(item.project_id, {}).pop(item.file_id, None) is not None
 
     def _insert(self, item: M) -> None:
         item.uploaded_at = datetime.now(UTC)

@@ -77,6 +77,8 @@ class VcfFileService:
         vcf_file = await require_file(
             self._projects, self._vcf_files, project_id, vcf_file_id, VcfFileNotFoundError
         )
-        await self._vcf_files.delete(vcf_file)
+        if not await self._vcf_files.delete(vcf_file):
+            logger.warning("VCF file deleted concurrently vcf_file_id=%s", vcf_file_id)
+            raise VcfFileNotFoundError(vcf_file_id)
         await self._storage.delete(vcf_file.s3_key)
         logger.info("VCF file deleted vcf_file_id=%s project_id=%s", vcf_file_id, project_id)

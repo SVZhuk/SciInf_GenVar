@@ -18,6 +18,6 @@ async def list_projects(service: ProjectServiceDep) -> list[ProjectRead]:
     return [ProjectRead.model_validate(project) for project in await service.list_projects()]
 
 
-@router.delete("/{project_id}/", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(project_id: UUID, service: ProjectServiceDep) -> None:
     await service.delete_project(project_id)

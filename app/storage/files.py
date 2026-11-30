@@ -44,7 +44,12 @@ class S3FileStorage:
         self._bucket = bucket
 
     async def put(self, key: str, data: bytes) -> None:
-        await asyncio.to_thread(self._client.put_object, Bucket=self._bucket, Key=key, Body=data)
+        try:
+            await asyncio.to_thread(
+                self._client.put_object, Bucket=self._bucket, Key=key, Body=data
+            )
+        except (BotoCoreError, ClientError) as exc:
+            raise FileStorageError(f"S3 could not store key={key}") from exc
         logger.debug("Stored object key=%s bytes=%d", key, len(data))
 
     async def delete(self, key: str) -> None:

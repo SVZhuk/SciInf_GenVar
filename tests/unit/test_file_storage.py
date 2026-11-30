@@ -119,6 +119,11 @@ async def test_s3_delete_prefix_client_error_becomes_storage_error(s3_client: S3
         await S3FileStorage(s3_client, "missing-bucket").delete_prefix("p1/")
 
 
+async def test_s3_put_client_error_becomes_storage_error(s3_client: S3Client) -> None:
+    with pytest.raises(FileStorageError):
+        await S3FileStorage(s3_client, "missing-bucket").put("a", b"data")
+
+
 async def test_s3_delete_client_error_becomes_storage_error(s3_client: S3Client) -> None:
     with pytest.raises(FileStorageError):
         await S3FileStorage(s3_client, "missing-bucket").delete("a")
