@@ -13,6 +13,7 @@ from app.core.exceptions import (
     NotFoundError,
     PayloadTooLargeError,
 )
+from app.core.logging import REQUEST_ID_HEADER, request_id
 
 logger = logging.getLogger(__name__)
 
@@ -50,5 +51,7 @@ async def _unexpected_error(request: Request, _: Exception) -> JSONResponse:
     """Any unmapped error: log the traceback, return a body that reveals nothing internal."""
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(
-        {"detail": "Internal server error"}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+        {"detail": "Internal server error"},
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        headers={REQUEST_ID_HEADER: request_id.get()},
     )

@@ -60,25 +60,25 @@ async def log_requests(
     safe to log, otherwise a new one is generated; it is returned in the same header.
     """
     sent = request.headers.get(REQUEST_ID_HEADER, "")
-    token = request_id.set(sent if REQUEST_ID_PATTERN.fullmatch(sent) else uuid4().hex)
-    try:
-        start = time.perf_counter()
-        response = await call_next(request)
-        duration_ms = (time.perf_counter() - start) * 1000
-        level = logging.INFO
-        if response.status_code >= 500:
-            level = logging.ERROR
-        elif response.status_code >= 400:
-            level = logging.WARNING
-        logger.log(
-            level,
-            "%s %s -> %d (%.1f ms)",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration_ms,
-        )
-        response.headers[REQUEST_ID_HEADER] = request_id.get()
-        return response
-    finally:
-        request_id.reset(token)
+    # Not reset afterwards: the handler for unexpected errors runs in an outer middleware, after
+    # this function, and must still log the id. Each request runs in its own asyncio task with
+    # its own copy of the context, so the value cannot leak into another request.
+    request_id.set(sent if REQUEST_ID_PATTERN.fullmatch(sent) else uuid4().hex)
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - start) * 1000
+    level = logging.INFO
+    if response.status_code >= 500:
+        level = logging.ERROR
+    elif response.status_code >= 400:
+        level = logging.WARNING
+    logger.log(
+        level,
+        "%s %s -> %d (%.1f ms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    response.headers[REQUEST_ID_HEADER] = request_id.get()
+    return response

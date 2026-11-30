@@ -6,6 +6,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app.core.config import Settings
+from app.core.logging import REQUEST_ID_HEADER, RequestIdFilter
 from app.main import create_app
 
 BOOM = "/boom"
@@ -41,3 +42,15 @@ async def test_unexpected_error_is_logged_with_traceback(
     record = next(r for r in caplog.records if r.name == "app.api.errors")
     assert record.getMessage() == f"Unhandled error on GET {BOOM}"
     assert record.exc_info is not None
+
+
+async def test_unexpected_error_keeps_the_request_id(
+    failing_client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.handler.addFilter(RequestIdFilter())
+    with caplog.at_level(logging.ERROR, logger="app.api.errors"):
+        response = await failing_client.get(BOOM, headers={REQUEST_ID_HEADER: "trace-500"})
+
+    record = next(r for r in caplog.records if r.name == "app.api.errors")
+    assert response.headers[REQUEST_ID_HEADER] == "trace-500"
+    assert getattr(record, "request_id", None) == "trace-500"
