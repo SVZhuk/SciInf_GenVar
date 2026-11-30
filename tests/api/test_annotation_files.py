@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_annotation_file_service
+from app.api.uploads import MULTIPART_OVERHEAD_BYTES
 from app.core.config import Settings
 from app.main import create_app
 from app.services.annotation_file import AnnotationFileService
@@ -180,3 +181,14 @@ async def test_same_file_uploaded_twice_is_stored_twice(
 
     assert first["annotation_file_id"] != second["annotation_file_id"]
     assert len(storage.objects) == 2
+
+
+async def test_announced_oversized_body_is_rejected_before_parsing(settings: Settings) -> None:
+    app = create_app(settings.model_copy(update={"max_upload_bytes": 10}))
+    body = b"x" * (MULTIPART_OVERHEAD_BYTES + 11)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            annotation_url(str(uuid4())), files={"file": ("clinvar.txt", body)}
+        )
+
+    assert response.status_code == 413
