@@ -48,7 +48,8 @@ class VcfFileService:
 
         Rows are flushed before the file is written, so an S3 failure rolls the rows back; an
         invalid line rolls back the rows inserted before it. If the commit fails after the write,
-        the storage removes the object again on rollback.
+        the storage removes the object again on rollback. The same content uploaded twice is
+        allowed on purpose and gets its own id, rows and object.
         """
         start = time.perf_counter()
         await require_project(self._projects, project_id)

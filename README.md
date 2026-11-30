@@ -71,14 +71,25 @@ Rebuild the image (`docker compose up --build`) after adding a migration.
 | GET | /api/v1/projects/ | 200 | |
 | DELETE | /api/v1/projects/{project_id} | 204 | 404, 422 |
 | POST | /api/v1/projects/{project_id}/vcf/ (multipart `file`: .vcf, .vcf.gz) | 201 + Location | 404, 413, 422 |
-| GET | /api/v1/projects/{project_id}/vcf/ | 200 | 404 |
+| GET | /api/v1/projects/{project_id}/vcf/?limit=&offset= | 200 | 404, 422 |
 | GET | /api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset= | 200 | 404, 422 |
 | DELETE | /api/v1/projects/{project_id}/vcf/{vcf_id} | 204 | 404 |
 | POST | /api/v1/projects/{project_id}/annotation/ (multipart `file`: .txt, .tsv, optionally .gz) | 201 + Location | 404, 413, 422 |
-| GET | /api/v1/projects/{project_id}/annotation/ | 200 | 404 |
+| GET | /api/v1/projects/{project_id}/annotation/?limit=&offset= | 200 | 404, 422 |
 | GET | /api/v1/projects/{project_id}/annotation/{annotation_id} | 200 | 404 |
 | DELETE | /api/v1/projects/{project_id}/annotation/{annotation_id} | 204 | 404 |
 | GET | /health | 200 | |
+
+Upload rules:
+
+- Lists are paged: `limit` 1 to 1000 (default 100), `offset` from 0; files are listed oldest first.
+- Every VCF data line is stored. A multi-allelic line gives one variant per ALT allele; a
+  reference-only line (`ALT` is `.`) gives one variant with `alt` and `af` null; a repeated
+  (`CHROM`, `POS`, `REF`, `ALT`) is stored again, as in the file.
+- Uploading the same file twice is allowed on purpose: each upload gets its own id, row and
+  stored object.
+- Every response carries an `X-Request-ID` header (the client's own if it is 1 to 64 characters
+  of letters, digits, `.`, `_` or `-`); every log line of the request shows the same id.
 
 Example upload (files from [Test data](#test-data)):
 

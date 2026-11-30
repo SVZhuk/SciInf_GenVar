@@ -7,6 +7,7 @@ from app.api.deps import get_annotation_file_service
 from app.core.config import Settings
 from app.main import create_app
 from app.services.annotation_file import AnnotationFileService
+from app.storage.files import InMemoryFileStorage
 from tests.api.helpers import PROJECTS, create_project, upload
 from tests.samples import sample_clinvar
 
@@ -167,3 +168,15 @@ async def test_list_invalid_page_returns_422(client: AsyncClient, params: dict[s
     response = await client.get(annotation_url(project_id), params=params)
 
     assert response.status_code == 422
+
+
+async def test_same_file_uploaded_twice_is_stored_twice(
+    client: AsyncClient, storage: InMemoryFileStorage
+) -> None:
+    project_id = await create_project(client)
+
+    first = await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+    second = await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+
+    assert first["annotation_file_id"] != second["annotation_file_id"]
+    assert len(storage.objects) == 2

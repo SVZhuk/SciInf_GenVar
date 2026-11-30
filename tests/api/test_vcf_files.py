@@ -9,6 +9,7 @@ from app.api.uploads import MULTIPART_OVERHEAD_BYTES
 from app.core.config import Settings
 from app.main import create_app
 from app.services.vcf_file import VcfFileService
+from app.storage.files import InMemoryFileStorage
 from tests.api.helpers import PROJECTS, create_project, upload
 from tests.samples import sample_vcf
 
@@ -203,3 +204,15 @@ async def test_list_invalid_page_returns_422(client: AsyncClient, params: dict[s
     response = await client.get(vcf_url(project_id), params=params)
 
     assert response.status_code == 422
+
+
+async def test_same_file_uploaded_twice_is_stored_twice(
+    client: AsyncClient, storage: InMemoryFileStorage
+) -> None:
+    project_id = await create_project(client)
+
+    first = await upload(client, vcf_url(project_id), "a.vcf", sample_vcf())
+    second = await upload(client, vcf_url(project_id), "a.vcf", sample_vcf())
+
+    assert first["vcf_file_id"] != second["vcf_file_id"]
+    assert len(storage.objects) == 2
