@@ -71,6 +71,7 @@ class VcfFileService:
             async for batch in in_thread_batches(parsed.variants, VARIANT_BATCH_SIZE):
                 await self._vcf_files.add_variants(vcf_file_id, batch)
                 vcf_file.variant_count += len(batch)
+        size = file.seek(0, os.SEEK_END)  # before the put: boto3 closes the file when done
         await self._storage.put(vcf_file.s3_key, file)
         logger.info(
             "VCF file uploaded vcf_file_id=%s project_id=%s variants=%d samples=%d bytes=%d "
@@ -79,7 +80,7 @@ class VcfFileService:
             project_id,
             vcf_file.variant_count,
             vcf_file.sample_count,
-            file.seek(0, os.SEEK_END),
+            size,
             (time.perf_counter() - start) * 1000,
         )
         return vcf_file

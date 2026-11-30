@@ -1,6 +1,7 @@
 import gzip
 import io
 import logging
+from typing import BinaryIO
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ from app.core.exceptions import (
 )
 from app.parsers.clinvar import ClinVarFormat
 from app.repositories.annotation_file import InMemoryAnnotationFileRepository
+from app.repositories.project import InMemoryProjectRepository
 from app.services.annotation_file import AnnotationFileService
 from app.storage.files import InMemoryFileStorage
 from tests.samples import SIMPLIFIED_HEADER, SIMPLIFIED_ROW, clinvar_text, sample_clinvar
@@ -50,7 +52,10 @@ async def test_upload_warns_about_invalid_entries(
 ) -> None:
     data = clinvar_text(SIMPLIFIED_HEADER, SIMPLIFIED_ROW, "broken row")
 
-    annotation_file = await annotation_service.upload(project_id, "clinvar.tsv", io.BytesIO(data))
+    with caplog.at_level(logging.INFO):
+        annotation_file = await annotation_service.upload(
+            project_id, "clinvar.tsv", io.BytesIO(data)
+        )
 
     assert annotation_file.entry_count == 1
     assert "1 invalid entries" in caplog.text
@@ -158,3 +163,23 @@ async def test_delete_lost_to_concurrent_delete_raises(
         await annotation_service.delete_annotation_file(
             project_id, annotation_file.annotation_file_id
         )
+
+
+class ClosingFileStorage(InMemoryFileStorage):
+    """Closes the file after storing it, as boto3 upload_fileobj does."""
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        await super().put(key, file)
+        file.close()
+
+
+async def test_upload_works_when_storage_closes_the_file(
+    repository: InMemoryProjectRepository, project_id: UUID
+) -> None:
+    service = AnnotationFileService(
+        repository, InMemoryAnnotationFileRepository(), ClosingFileStorage(), 1024
+    )
+
+    annotation_file = await service.upload(project_id, "clinvar.txt", io.BytesIO(sample_clinvar()))
+
+    assert annotation_file.entry_count == 1

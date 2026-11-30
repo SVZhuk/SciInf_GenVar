@@ -36,7 +36,7 @@ class FileStorage(Protocol):
     """Object store operations the services need."""
 
     async def put(self, key: str, file: BinaryIO) -> None:
-        """Store the content of a binary file, read from its start."""
+        """Store the content of a binary file, read from its start; the file may be closed after."""
         ...
 
     async def delete(self, key: str) -> None:

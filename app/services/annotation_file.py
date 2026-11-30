@@ -65,6 +65,7 @@ class AnnotationFileService:
             entry_count=summary.entry_count,
         )
         await self._annotation_files.add(annotation_file)
+        size = file.seek(0, os.SEEK_END)  # before the put: boto3 closes the file when done
         await self._storage.put(annotation_file.s3_key, file)
         logger.info(
             "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d "
@@ -74,7 +75,7 @@ class AnnotationFileService:
             summary.column_format,
             summary.entry_count,
             summary.invalid_count,
-            file.seek(0, os.SEEK_END),
+            size,
             (time.perf_counter() - start) * 1000,
         )
         return annotation_file

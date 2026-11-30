@@ -3,6 +3,7 @@ import io
 import logging
 import threading
 from collections.abc import Iterable
+from typing import BinaryIO
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -184,3 +185,21 @@ async def test_upload_inserts_variants_batch_by_batch(
     _, variants = await vcf_service.get_vcf_file(project_id, vcf_file.vcf_file_id, 100, 0)
     assert vcf_file.variant_count == 3
     assert [v.alt for v in variants] == ["G", "T", "A"]
+
+
+class ClosingFileStorage(InMemoryFileStorage):
+    """Closes the file after storing it, as boto3 upload_fileobj does."""
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        await super().put(key, file)
+        file.close()
+
+
+async def test_upload_works_when_storage_closes_the_file(
+    repository: InMemoryProjectRepository, project_id: UUID
+) -> None:
+    service = VcfFileService(repository, InMemoryVcfFileRepository(), ClosingFileStorage(), 1024)
+
+    vcf_file = await service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
+
+    assert vcf_file.variant_count == 3
