@@ -29,6 +29,13 @@ class InvalidInputError(DomainError):
     pass
 
 
+class PayloadTooLargeError(DomainError):
+    """The uploaded file is larger than the configured limit."""
+
+    def __init__(self, max_bytes: int) -> None:
+        super().__init__(f"File is larger than {max_bytes} bytes")
+
+
 class ProjectNotFoundError(NotFoundError):
     """The project does not exist."""
 
