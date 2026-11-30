@@ -44,3 +44,10 @@ async def test_delete_frees_the_name(repository: InMemoryProjectRepository) -> N
 
     assert await repository.get(project.project_id) is None
     assert (await repository.add(new_project())).name == "BRCA cohort"
+
+
+async def test_delete_twice_reports_missing_row(repository: InMemoryProjectRepository) -> None:
+    project = await repository.add(ProjectCreate(name="BRCA", lead_scientist="R. Franklin"))
+
+    assert await repository.delete(project) is True
+    assert await repository.delete(project) is False

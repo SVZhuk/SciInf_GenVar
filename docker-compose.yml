@@ -2,27 +2,38 @@
 # Live reload:       docker compose up --build --watch
 # Dev database only: docker compose up -d db       (run API locally with Poetry)
 # Test database:     docker compose up -d test_db  (needed by integration tests)
-# Local development creds only; real env inject DATABASE_URL from a secret store.
+# Local S3:          s3 (moto server, objects in memory) on :9000; creates the bucket at startup
+# Postgres credentials come from .env (see .env.example); real envs inject DATABASE_URL from a secret store.
+x-postgres-credentials: &postgres-credentials
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
 x-api: &api
   build: .
   image: gva-api:local
   environment:
-    DATABASE_URL: postgresql+asyncpg://app:app@db:5432/gva
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/gva
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    S3_BUCKET: ${S3_BUCKET:-gva-files}
+    S3_ENDPOINT_URL: http://s3:5000
+
+# Fake keys for the local moto S3 only; on AWS the ECS task role provides credentials.
+x-local-s3-credentials: &local-s3-credentials
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
 
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva
     ports:
       - '127.0.0.1:5434:5432'
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U app -d gva']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -31,17 +42,39 @@ services:
     profiles: [test]
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva_test
     ports:
       - '127.0.0.1:5433:5432'
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U app -d gva_test']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
+      retries: 5
+
+  s3:
+    image: motoserver/moto:5.2.6
+    # Same log format as the API (scripts/moto_server.py).
+    entrypoint: ['python', '/scripts/moto_server.py']
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-gva-files}
+    volumes:
+      - ./scripts/moto_server.py:/scripts/moto_server.py:ro
+    ports:
+      - '127.0.0.1:9000:5000'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/')",
+        ]
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
       retries: 5
 
   migrate:
@@ -53,11 +86,19 @@ services:
 
   api:
     <<: *api
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/gva
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      S3_BUCKET: ${S3_BUCKET:-gva-files}
+      S3_ENDPOINT_URL: http://s3:5000
+      <<: *local-s3-credentials
     ports:
       - '127.0.0.1:8000:8000'
     depends_on:
       migrate:
         condition: service_completed_successfully
+      s3:
+        condition: service_healthy
     develop:
       watch:
         - action: sync+restart

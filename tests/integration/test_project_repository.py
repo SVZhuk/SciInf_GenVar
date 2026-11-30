@@ -57,3 +57,10 @@ async def test_get_and_delete(repository: SqlAlchemyProjectRepository) -> None:
 
 async def test_get_unknown_id_returns_none(repository: SqlAlchemyProjectRepository) -> None:
     assert await repository.get(uuid4()) is None
+
+
+async def test_delete_twice_reports_missing_row(repository: SqlAlchemyProjectRepository) -> None:
+    project = await repository.add(new_project())
+
+    assert await repository.delete(project) is True
+    assert await repository.delete(project) is False
