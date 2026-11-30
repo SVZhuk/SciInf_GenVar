@@ -20,13 +20,9 @@ class NotFoundError(DomainError):
 class ConflictError(DomainError):
     """The request conflicts with existing data."""
 
-    pass
-
 
 class InvalidInputError(DomainError):
     """The request input is invalid."""
-
-    pass
 
 
 class PayloadTooLargeError(DomainError):
