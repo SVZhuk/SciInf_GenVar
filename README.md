@@ -26,6 +26,7 @@ Python 3.15, Poetry 2.x, Docker with Compose v2, git.
 ## Run everything in Docker
 
 ```bash
+cp .env.example .env      # Compose reads the Postgres user and password from .env
 docker compose up --build
 ```
 

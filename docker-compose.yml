@@ -3,12 +3,16 @@
 # Dev database only: docker compose up -d db       (run API locally with Poetry)
 # Test database:     docker compose up -d test_db  (needed by integration tests)
 # Local S3:          s3 (moto server, objects in memory) on :9000; creates the bucket at startup
-# Local development creds only; real env inject DATABASE_URL from a secret store.
+# Postgres credentials come from .env (see .env.example); real envs inject DATABASE_URL from a secret store.
+x-postgres-credentials: &postgres-credentials
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
 x-api: &api
   build: .
   image: gva-api:local
   environment:
-    DATABASE_URL: postgresql+asyncpg://app:app@db:5432/gva
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/gva
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     S3_BUCKET: ${S3_BUCKET:-gva-files}
     S3_ENDPOINT_URL: http://s3:5000
@@ -22,15 +26,14 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva
     ports:
       - '127.0.0.1:5434:5432'
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U app -d gva']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -39,15 +42,14 @@ services:
     profiles: [test]
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva_test
     ports:
       - '127.0.0.1:5433:5432'
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U app -d gva_test']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -85,7 +87,7 @@ services:
   api:
     <<: *api
     environment:
-      DATABASE_URL: postgresql+asyncpg://app:app@db:5432/gva
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/gva
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       S3_BUCKET: ${S3_BUCKET:-gva-files}
       S3_ENDPOINT_URL: http://s3:5000
