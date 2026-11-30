@@ -34,8 +34,7 @@ class VcfFileService:
     async def upload(self, project_id: UUID, filename: str, data: bytes) -> VcfFileModel:
         """Rows are flushed before the file is written, so an S3 failure rolls the rows back.
 
-        A failed commit after a successful write leaves an orphaned object; it is harmless (no row
-        points to it) and cheaper to accept than a two-phase commit.
+        If the commit fails after the write, the storage removes the object again on rollback.
         """
         await require_project(self._projects, project_id)
         extension, parsed = await parse_upload(

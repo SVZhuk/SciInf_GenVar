@@ -91,7 +91,7 @@ writes (decision 10); hiding S3 inside a repository would hide that decision.
 | Service Layer | `ProjectService`, `VcfFileService`, `AnnotationFileService` | One home for multi-step use cases (validate, parse, insert rows, write S3) |
 | Dependency Injection | `Annotated[..., Depends(...)]` in `app/api/deps.py` | Routes receive ready services; tests override one provider |
 | Unit of Work | `get_session`: `session.begin()` per request, then `AfterCommit` actions | One transaction per request; S3 deletes run only after a successful commit |
-| Decorator | `DeleteAfterCommitStorage` wraps any `FileStorage` | Services stay unaware that deletes are deferred |
+| Decorator | `TransactionalFileStorage` wraps any `FileStorage` | Services stay unaware that deletes are deferred |
 | Template (generics) | `ProjectFileMixin`, `ProjectFileRepository[M]`, `require_file`, `parse_upload[T]` | Each file type writes only what differs: its columns, its parser, its `add` |
 | Exception handler | `register_error_handlers` in `app/api/errors.py`, `STATUS_BY_ERROR` | Routes have no try/except; every error body has the same shape |
 | DTO | `ProjectCreate`, `ProjectRead`, `ProjectFileRead` (base of `VcfFileRead`, `AnnotationFileRead`), `VcfFileDetail`; parser output `ParsedVariant` | Clients cannot set server-owned fields; `s3_key` never leaves the server |

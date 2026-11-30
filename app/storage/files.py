@@ -118,12 +118,13 @@ class InMemoryFileStorage:
             del self.objects[key]
 
 
-class DeleteAfterCommitStorage:
-    """Decorator: writes happen at once, deletes wait until the database commit has succeeded.
+class TransactionalFileStorage:
+    """Decorator that keeps the object store in step with the request transaction.
 
-    If the commit fails, the rows come back and their files are still there. If a delete fails
-    after the commit, the object is orphaned (no row points to it): logged, not raised, because
-    the client's delete has already succeeded.
+    A put happens at once and is undone if the transaction rolls back, including a failed commit,
+    so no object is left without a row. A delete waits until the commit has succeeded, so a
+    rollback brings back rows whose files are still there. A cleanup that fails leaves an orphaned
+    object (no row points to it): logged, not raised, because the outcome for the client is fixed.
     """
 
     def __init__(self, storage: FileStorage, after_commit: AfterCommit) -> None:
@@ -131,8 +132,9 @@ class DeleteAfterCommitStorage:
         self._after_commit = after_commit
 
     async def put(self, key: str, data: bytes) -> None:
-        """Store an object."""
+        """Store an object now; remove it again if the transaction rolls back."""
         await self._storage.put(key, data)
+        self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
 
     async def delete(self, key: str) -> None:
         """Delete an object."""
@@ -147,7 +149,7 @@ class DeleteAfterCommitStorage:
         try:
             await delete(target)
         except FileStorageError as exc:
-            logger.error("Orphaned file after commit: %s", exc)
+            logger.error("Orphaned file: %s", exc)
 
 
 def build_file_storage(settings: Settings) -> S3FileStorage:

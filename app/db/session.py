@@ -32,10 +32,17 @@ async def get_session(
 ) -> AsyncGenerator[AsyncSession]:
     """Unit of Work: commit if the request succeeds, roll back if anything raises.
 
-    Actions in after_commit (S3 deletes) run only after a successful commit.
+    Commit actions (S3 deletes) run only after a successful commit; rollback actions (removing
+    objects written by this request) run when anything raises, including the commit itself.
     """
     sessionmaker: async_sessionmaker[AsyncSession] = request.app.state.sessionmaker
     async with sessionmaker() as session:
-        async with session.begin():
-            yield session
+        committed = False
+        try:
+            async with session.begin():
+                yield session
+            committed = True
+        finally:
+            if not committed:
+                await after_commit.rollback()
         await after_commit.run()

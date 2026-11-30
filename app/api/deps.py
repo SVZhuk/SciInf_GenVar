@@ -15,7 +15,7 @@ from app.repositories.vcf_file import SqlAlchemyVcfFileRepository
 from app.services.annotation_file import AnnotationFileService
 from app.services.project import ProjectService
 from app.services.vcf_file import VcfFileService
-from app.storage.files import DeleteAfterCommitStorage, FileStorage
+from app.storage.files import FileStorage, TransactionalFileStorage
 
 SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
@@ -25,7 +25,7 @@ def get_file_storage(
 ) -> FileStorage:
     """Provide file storage whose deletes wait for the commit."""
     storage: FileStorage = request.app.state.file_storage
-    return DeleteAfterCommitStorage(storage, after_commit)
+    return TransactionalFileStorage(storage, after_commit)
 
 
 FileStorageDep = Annotated[FileStorage, Depends(get_file_storage)]

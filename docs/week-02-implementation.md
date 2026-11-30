@@ -98,7 +98,7 @@ flowchart TD
     S --> H["require_project, parse_upload<br/>services/project_files.py (9)"]
     H --> P["file_extension, decode_lines, parse_vcf<br/>parsers/ (3, 4)"]
     S --> RP["SqlAlchemyVcfFileRepository.add<br/>repositories/vcf_file.py (8)"]
-    S --> ST["DeleteAfterCommitStorage, S3FileStorage<br/>storage/files.py (7)"]
+    S --> ST["TransactionalFileStorage, S3FileStorage<br/>storage/files.py (7)"]
     RP --> DB[(Postgres)]
     ST --> S3[(S3)]
     S -. "domain error" .-> E["register_error_handlers<br/>api/errors.py (2, 10)"]
@@ -433,9 +433,9 @@ classDiagram
     }
     FileStorage <|.. S3FileStorage
     FileStorage <|.. InMemoryFileStorage
-    FileStorage <|.. DeleteAfterCommitStorage
-    DeleteAfterCommitStorage o-- FileStorage : wraps
-    DeleteAfterCommitStorage o-- AfterCommit : queues deletes
+    FileStorage <|.. TransactionalFileStorage
+    TransactionalFileStorage o-- FileStorage : wraps
+    TransactionalFileStorage o-- AfterCommit : queues deletes
 ```
 
 | Name | Role |
@@ -443,7 +443,7 @@ classDiagram
 | `project_prefix(project_id)`, `object_key(project_id, kind, file_id, extension)` | Build keys from ids only. A filename like `../../etc/passwd` stays plain text in the `filename` column and never touches a path |
 | `S3FileStorage` | boto3 behind the Protocol; every call runs in `asyncio.to_thread` because boto3 is blocking |
 | `InMemoryFileStorage` | A dict, for unit and API tests |
-| `DeleteAfterCommitStorage` | Decorator: `put` passes through, `delete` and `delete_prefix` are queued on `AfterCommit` |
+| `TransactionalFileStorage` | Decorator: `put` passes through, `delete` and `delete_prefix` are queued on `AfterCommit` |
 | `build_file_storage(settings)` | One S3 client per process, created in the lifespan (step 10); no network call until first use |
 
 - Same pattern as the repositories: services depend on the Protocol only (Dependency Inversion),
@@ -454,7 +454,7 @@ classDiagram
 - `S3FileStorage` turns boto3 errors into `FileStorageError`. `delete_objects` needs an extra
   check: when some keys cannot be deleted it still answers HTTP 200 and lists them under
   `Errors`, so ignoring the response would report success for objects that are still there.
-- A delete that fails after the commit is logged at ERROR by `DeleteAfterCommitStorage._run` and
+- A delete that fails after the commit is logged at ERROR by `TransactionalFileStorage._run` and
   not raised: the client's delete has succeeded and only an orphaned object (no row points to it)
   is left.
 
@@ -601,7 +601,7 @@ thread does not make parsing faster, but Python switches threads every few milli
 loop keeps answering other requests and `/health`.
 
 Deletes are the other way round: the rows are deleted (flushed) at once, the S3 objects only
-after the commit, through `DeleteAfterCommitStorage` (step 7). If the commit fails, rows and files
+after the commit, through `TransactionalFileStorage` (step 7). If the commit fails, rows and files
 both survive, so the database never points at a missing file.
 
 Every delete use case checks the result of `repository.delete`: `False` means a concurrent
@@ -640,7 +640,7 @@ protect the disk.
 ```mermaid
 flowchart LR
     GAC[get_after_commit] --> GS[get_session]
-    GAC --> GFS["get_file_storage<br/>DeleteAfterCommitStorage(app.state.file_storage)"]
+    GAC --> GFS["get_file_storage<br/>TransactionalFileStorage(app.state.file_storage)"]
     GMB[get_max_upload_bytes] --> GU["get_upload<br/>read_upload"]
     GS --> SVC["get_vcf_file_service<br/>get_annotation_file_service<br/>get_project_service"]
     GFS --> SVC
@@ -650,7 +650,7 @@ flowchart LR
 ```
 
 `deps.py` is still the only place that picks concrete classes (`SqlAlchemy...Repository`,
-`DeleteAfterCommitStorage`). `UploadDep` lets a route receive the checked file as one parameter
+`TransactionalFileStorage`). `UploadDep` lets a route receive the checked file as one parameter
 instead of `UploadFile` plus the size limit.
 
 ### Error mapping: `app/api/errors.py`
@@ -832,7 +832,7 @@ What each test file covers (one behaviour per test):
 | `tests/unit/test_vcf_file_service.py`, `test_annotation_file_service.py` | stored metadata and file, server-built key, gzip, logs ids not filenames, unknown project, bad name and content with WARNING, get, delete, delete lost to a concurrent delete, scoping to the project |
 | `tests/unit/test_project_service.py` | `delete_project` removes the project prefix from storage; a delete lost to a concurrent delete raises not found |
 | `tests/unit/test_in_memory_file_repositories.py` | ids and timestamps assigned, `get` scoped to the project, delete removes the file (and its variants), a second delete reports `False` |
-| `tests/unit/test_file_storage.py` | `S3FileStorage` against `mock_aws()`: put, delete, paginated prefix delete, partial failure raises, put and delete errors become `FileStorageError`; `DeleteAfterCommitStorage` defers deletes and logs an orphan |
+| `tests/unit/test_file_storage.py` | `S3FileStorage` against `mock_aws()`: put, delete, paginated prefix delete, partial failure raises, put and delete errors become `FileStorageError`; `TransactionalFileStorage` defers deletes and logs an orphan |
 | `tests/unit/test_errors.py` | every concrete `DomainError` has a status in `STATUS_BY_ERROR`; `FileStorageError` is not a client error |
 | `tests/api/test_vcf_files.py`, `test_annotation_files.py` | every status code in the table of step 10, `Location` header that a GET resolves, paging limits, 413 from the header and from the body |
 | `tests/integration/test_file_repositories.py` | batched insert (`INSERT_BATCH_SIZE + 1` rows, so the partial last batch runs), jsonb round trip, a 10 kb REF allele, cascade project to files to variants, a second delete reports `False`, an insert into a missing project raises `ProjectNotFoundError` |

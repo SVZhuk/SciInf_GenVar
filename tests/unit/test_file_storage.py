@@ -12,9 +12,9 @@ from app.core.config import Settings
 from app.core.exceptions import FileStorageError
 from app.db.unit_of_work import AfterCommit
 from app.storage.files import (
-    DeleteAfterCommitStorage,
     InMemoryFileStorage,
     S3FileStorage,
+    TransactionalFileStorage,
     build_file_storage,
     object_key,
     project_prefix,
@@ -136,7 +136,7 @@ class BrokenStorage(InMemoryFileStorage):
 
 async def test_deferred_storage_writes_at_once_and_deletes_after_commit() -> None:
     storage, after_commit = InMemoryFileStorage(), AfterCommit()
-    deferred = DeleteAfterCommitStorage(storage, after_commit)
+    deferred = TransactionalFileStorage(storage, after_commit)
     await deferred.put("p1/a", b"x")
     await deferred.put("p2/b", b"y")
 
@@ -153,7 +153,7 @@ async def test_deferred_storage_logs_failed_delete_instead_of_raising(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     after_commit = AfterCommit()
-    await DeleteAfterCommitStorage(BrokenStorage(), after_commit).delete("p1/a")
+    await TransactionalFileStorage(BrokenStorage(), after_commit).delete("p1/a")
 
     await after_commit.run()
 
@@ -161,3 +161,32 @@ async def test_deferred_storage_logs_failed_delete_instead_of_raising(
         record.levelno == logging.ERROR and "p1/a" in record.getMessage()
         for record in caplog.records
     )
+
+
+async def test_transactional_storage_removes_written_object_on_rollback() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await TransactionalFileStorage(storage, after_commit).put("p1/a", b"x")
+
+    await after_commit.rollback()
+
+    assert storage.objects == {}
+
+
+async def test_transactional_storage_keeps_written_object_on_commit() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await TransactionalFileStorage(storage, after_commit).put("p1/a", b"x")
+
+    await after_commit.run()
+    await after_commit.rollback()  # the queues are cleared once the transaction has ended
+
+    assert storage.objects == {"p1/a": b"x"}
+
+
+async def test_transactional_storage_keeps_deferred_delete_on_rollback() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await storage.put("p1/a", b"x")
+    await TransactionalFileStorage(storage, after_commit).delete("p1/a")
+
+    await after_commit.rollback()
+
+    assert storage.objects == {"p1/a": b"x"}
