@@ -90,9 +90,9 @@ writes (decision 10); hiding S3 inside a repository would hide that decision.
 | Strategy (via Protocol) | `FileStorage`: `S3FileStorage`, `InMemoryFileStorage` | Services and tests never need a real S3 |
 | Service Layer | `ProjectService`, `VcfFileService`, `AnnotationFileService` | One home for multi-step use cases (validate, parse, insert rows, write S3) |
 | Dependency Injection | `Annotated[..., Depends(...)]` in `app/api/deps.py` | Routes receive ready services; tests override one provider |
-| Unit of Work | `get_session`: `session.begin()` per request, then `AfterCommit` actions | One transaction per request; S3 deletes run only after a successful commit |
-| Decorator | `TransactionalFileStorage` wraps any `FileStorage` | Services stay unaware that deletes are deferred |
-| Template (generics) | `ProjectFileMixin`, `ProjectFileRepository[M]`, `require_file`, `parse_upload[T]` | Each file type writes only what differs: its columns, its parser, its `add` |
+| Unit of Work | `get_session`: `session.begin()` per request, then the commit or the rollback queue of `AfterCommit` | One transaction per request; S3 deletes run only after a successful commit, new objects are removed after a rollback |
+| Decorator | `TransactionalFileStorage` wraps any `FileStorage` | Services stay unaware that deletes are deferred and writes are undone on rollback |
+| Template (generics) | `ProjectFileMixin`, `ProjectFileRepository[M]`, `require_file`, `in_thread_batches[T]` | Each file type writes only what differs: its columns, its parser, its `add` |
 | Exception handler | `register_error_handlers` in `app/api/errors.py`, `STATUS_BY_ERROR` | Routes have no try/except; every error body has the same shape |
 | DTO | `ProjectCreate`, `ProjectRead`, `ProjectFileRead` (base of `VcfFileRead`, `AnnotationFileRead`), `VcfFileDetail`; parser output `ParsedVariant` | Clients cannot set server-owned fields; `s3_key` never leaves the server |
 
@@ -100,7 +100,7 @@ SOLID in practice:
 - Single responsibility: one job per layer (table above).
 - Open/closed: a new resource adds new files (schema, model, repository, service, route) and one
   `include_router` line; existing resources do not change. A new file type also reuses the shared
-  file code (mixin, generic repository, `require_file`, `parse_upload`, `ProjectFileRead`), and a new
+  file code (mixin, generic repository, `require_file`, `require_extension`, `in_thread_batches`, `ProjectFileRead`), and a new
   error subclasses a base in `core/exceptions.py`, so `api/errors.py` does not change.
 - Liskov substitution: both repositories satisfy the same Protocol; the service cannot tell them apart.
 - Interface segregation: the repository Protocol lists only the operations the service uses.
@@ -117,10 +117,10 @@ app/
   models/                    one module per table; project_file.py: ProjectFileMixin (shared file columns)
   schemas/                   one module per resource; project_file.py: ProjectFileRead base
   repositories/              one module per aggregate; project_file.py: generic ProjectFileRepository[M]
-  services/                  one module per resource; project_files.py: require_project, require_file, parse_upload
+  services/                  one module per resource; project_files.py: require_project, require_file, require_extension, logged_rejection, in_thread_batches
   storage/                   files.py: FileStorage Protocol, S3 and in-memory implementations
-  parsers/                   text.py (filename, gunzip), vcf.py, clinvar.py: pure functions
-  api/uploads.py             Upload, read_upload: read an upload with the size limit (413)
+  parsers/                   text.py (filename, streaming gunzip and lines), vcf.py (lazy), clinvar.py
+  api/uploads.py             Upload, check_upload: the spooled upload with the size limit (413)
   api/errors.py              register_error_handlers: domain error base class to HTTP status
   api/deps.py                services, storage, UploadDep
   api/v1/router.py
@@ -249,9 +249,10 @@ Design decisions:
 - `variants.variant_id` is `bigint` (identity), not UUID: a single VCF can hold millions of rows, and a
   sequential 8-byte key keeps the index compact. Resources clients address directly (projects,
   files) use UUIDs, which do not leak counts and can be generated anywhere.
-- Multi-allelic VCF lines are split into one row per ALT allele, so (`chrom`, `pos`, `ref`, `alt`)
-  identifies a variant within a file. The parser enforces it; a unique index cannot, because long
-  indel alleles exceed the B-tree entry limit (about 2.7 KB).
+- Multi-allelic VCF lines are split into one row per ALT allele; a reference-only line is one row
+  with `alt` NULL. Every data line is stored, repeated variants included, so there is no unique
+  key over the alleles (a unique index could not hold one anyway: long indel alleles exceed the
+  B-tree entry limit of about 2.7 KB).
 - `af` has its own column (one value per ALT allele) because variants are filtered by it.
 - Free text read from a VCF (`chrom`, `ref`, `alt`, ...) is `text`: no natural length limit, and
   Postgres stores `text` and `varchar` the same way.
@@ -325,7 +326,10 @@ definition plus Secrets Manager in AWS.
   only what the service log does not say (row counts, variant batches).
 - Never logged: request bodies, query strings, `DATABASE_URL`, credentials, file content,
   uploaded filenames. Parse errors log the line number and a fixed reason only.
-- **[planned]** JSON log format and a request id for CloudWatch Logs Insights.
+- Request id: `log_requests` takes a safe `X-Request-ID` (1 to 64 of `[A-Za-z0-9._-]`) or generates
+  one, keeps it in a `ContextVar`, returns it in the response header; `RequestIdFilter` puts it on
+  every record and `LOG_FORMAT` prints it, so the lines of one request can be grepped together.
+- **[planned]** JSON log format for CloudWatch Logs Insights.
 
 ### Migrations
 - Every schema change is an Alembic revision generated with `--autogenerate`, then reviewed by hand.
@@ -368,20 +372,22 @@ documented error status.
 | 7 | Settings injected into `create_app` | Tests never depend on `.env`; no import-time side effects |
 | 8 | Python 3.15, the latest stable release | Same version locally, in Docker and in CI |
 | 9 | Parse uploads synchronously, 201, no status column | KISS for files up to 50 MB; a queue can come when needed |
-| 10 | Upload: flush rows, then write S3. Delete: delete rows, commit, then delete S3 (`AfterCommit`). Services orchestrate both stores | No row ever points at a missing file; the only leftover case is a harmless orphaned object, logged at ERROR |
-| 11 | One `variants` row per ALT allele with its own `af` | (`chrom`, `pos`, `ref`, `alt`) identifies a variant; AF filters are plain SQL |
+| 10 | Upload: flush rows, then write S3; a rollback, including a failed COMMIT, deletes the new object. Delete: delete rows, commit, then delete S3 (`AfterCommit`). Services orchestrate both stores | No row ever points at a missing file and no new object outlives a rollback; only a failed cleanup leaves an orphan, logged at ERROR |
+| 11 | One `variants` row per ALT allele with its own `af`; a reference-only line (`ALT` is `.`) is one row with `alt` and `af` NULL | Every data line is stored; AF filters are plain SQL |
 | 12 | Hand-written VCF and ClinVar parsers | No C extensions; explicit, tested rules with line numbers in errors |
 | 13 | ClinVar full format = `AlleleID` first, at least 32 columns, required columns present | NCBI appends columns over time (40 in 2026); the simplified 12-column format is exact |
 | 14 | Local S3 is moto server | MinIO stopped publishing Docker images; moto is also the test fake |
 | 15 | Decompression capped at `MAX_UPLOAD_BYTES`, all gzip members read | Gzip bomb protection; bgzip files have many members |
-| 16 | No unique constraint on (`vcf_file_id`, `chrom`, `pos`, `ref`, `alt`) | Long indel alleles exceed the B-tree entry limit; the parser rejects duplicates |
-| 17 | Parsing runs in `asyncio.to_thread` | CPU work must not block the event loop |
+| 16 | No unique constraint on (`vcf_file_id`, `chrom`, `pos`, `ref`, `alt`) | Long indel alleles exceed the B-tree entry limit; repeated variants are stored as they appear in the file |
+| 17 | Uploads stream: the spooled file is read in 1 MiB chunks, parsed lazily, inserted in batches of 5000 from a worker thread (`in_thread_batches`) and sent to S3 with `upload_fileobj` | Memory stays flat for any file size; CPU work never blocks the event loop |
 | 18 | `Content-Length` checked in a middleware before the body is read | Starlette spools multipart bodies to disk before the route runs |
-| 19 | Domain errors subclass `NotFoundError`, `ConflictError` or `InvalidInputError`; one handler per base class | Routes stay thin; a new error needs no HTTP code; `FileStorageError` stays a 500 |
+| 19 | Domain errors subclass a base in `STATUS_BY_ERROR` (`NotFoundError`, `ConflictError`, `InvalidInputError`, `PayloadTooLargeError`); one handler per base class, and `error_response` for the middleware | Routes stay thin; a new error needs no HTTP code; `FileStorageError` stays a 500 |
 | 20 | File models share `ProjectFileMixin`; `file_id` is a `synonym` of each primary key | Generic repository code without renaming columns, so no migration and no API change |
 | 21 | Races mapped in the repository: delete by statement with `RETURNING` (no row means 404), a foreign key violation on a file insert means the project is gone (404) | Two requests on the same row get 204 and 404, never a 500 from `StaleDataError` or `IntegrityError` |
 | 22 | Lines split on LF and CRLF only; zero padding after the last gzip member ignored | `str.splitlines` also splits on form feed and U+2028, which text fields may contain |
 | 23 | Local S3 creates its bucket at startup (`scripts/moto_server.py`) | moto keeps everything in memory; a one-off init container would leave a restarted `s3` without a bucket |
+| 24 | Duplicate uploads allowed: each gets its own id, rows and object | Safe and simple; rejecting would need a content hash column and a unique constraint |
+| 25 | File lists paged with `limit` (1 to 1000, default 100) and `offset`, oldest first | No response grows with the number of files |
 
 ## 10. Changelog by week
 
@@ -400,4 +406,7 @@ mapped in one handler (`api/errors.py`), `UploadDep`, shared file code (`Project
 `ProjectFileRepository[M]`, `services/project_files.py`, `ProjectFileRead`). Review fixes: delete and
 upload races map to 404, project delete path without trailing slash, annotation `Location` and
 GET by id, line splitting and gzip padding, bucket created by the local S3 at startup; 214 tests,
-coverage about 99%.
+coverage about 99%. Second review fixes: reference-only lines stored with `alt` NULL (migration),
+repeated variants kept, uploads streamed end to end, new S3 objects removed on rollback, 413
+mapped through `STATUS_BY_ERROR`, paged file lists, request id in logs and responses, upload
+summary with duration; duplicate uploads allowed on purpose.
