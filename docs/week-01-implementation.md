@@ -289,6 +289,9 @@ traceback by accident. Read the real value only where it is needed: `.get_secret
 
 ```dotenv
 # Copy to .env and adjust; .env is git-ignored. Values match the local docker-compose.yml databases.
+# Compose reads POSTGRES_* and puts the password into a URL: use only letters, digits, - and _.
+POSTGRES_USER=app
+POSTGRES_PASSWORD=app
 DATABASE_URL=postgresql+asyncpg://app:app@localhost:5434/gva
 TEST_DATABASE_URL=postgresql+asyncpg://app:app@localhost:5433/gva_test
 LOG_LEVEL=INFO
@@ -1047,27 +1050,30 @@ scripts
 # Live reload:       docker compose up --build --watch
 # Dev database only: docker compose up -d db          (run the API locally with Poetry)
 # Test database:     docker compose up -d test_db     (needed by tests marked integration)
-# Local development credentials only; real environments inject DATABASE_URL from a secret store.
+# Postgres credentials come from .env (see .env.example); real envs inject DATABASE_URL from a secret store.
+x-postgres-credentials: &postgres-credentials
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
 x-api: &api
   build: .
   image: gva-api:local
   environment:
-    DATABASE_URL: postgresql+asyncpg://app:app@db:5432/gva
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/gva
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva
     ports:
       - "127.0.0.1:5434:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d gva"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -1076,15 +1082,14 @@ services:
     profiles: [test]
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      <<: *postgres-credentials
       POSTGRES_DB: gva_test
     ports:
       - "127.0.0.1:5433:5432"
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d gva_test"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -1117,6 +1122,9 @@ volumes:
 
 - Start order is enforced: `db` healthy, then `migrate` runs and exits 0, then `api` starts.
 - `x-api` is a YAML anchor: `migrate` and `api` share one image and one environment (DRY).
+- No credentials live in the compose file: `${POSTGRES_PASSWORD:?...}` is read from `.env`, and
+  Compose stops with that message if it is missing. `$$` passes a literal `$` to the container
+  shell, so the healthcheck uses the container's own variables.
 - Ports bind to `127.0.0.1` only, so the databases are never reachable from your network. Host port
   5434 avoids clashing with a locally installed Postgres on 5432.
 - `test_db` keeps its data in `tmpfs` (RAM): fast, and empty after every restart.
@@ -1861,6 +1869,7 @@ Python 3.15, Poetry 2.x, Docker with Compose v2.
 
 ## Run everything in Docker
 ```bash
+cp .env.example .env      # Compose reads the Postgres user and password from .env
 docker compose up --build
 ```
 API: http://127.0.0.1:8000, interactive docs: http://127.0.0.1:8000/docs
