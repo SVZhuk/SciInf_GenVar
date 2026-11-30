@@ -19,7 +19,7 @@ from app.repositories.project_file import (
 
 logger = logging.getLogger(__name__)
 
-INSERT_BATCH_SIZE = 5000
+INSERT_BATCH_SIZE = 5000  # rows per insert statement, whatever batch size the caller passes
 
 
 class VcfFileRepository(ProjectFileRepository[VcfFileModel], Protocol):

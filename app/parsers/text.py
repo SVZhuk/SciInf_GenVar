@@ -30,9 +30,8 @@ def iter_lines(stream: BinaryIO, gzipped: bool, max_bytes: int) -> Iterator[str]
     if gzipped:
         chunks = _gunzip(chunks, max_bytes)
     decoder = codecs.getincrementaldecoder("utf-8-sig")()  # drops a BOM written by Windows tools
-    pending: list[
-        str
-    ] = []  # pieces of an unfinished line; joined once, so a long line stays linear
+    # Pieces of an unfinished line; joined once, so a long line stays linear.
+    pending: list[str] = []
     for chunk in chunks:
         if b"\x00" in chunk:
             raise InvalidFileFormatError("file contains NUL bytes")
