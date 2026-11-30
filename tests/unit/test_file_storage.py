@@ -1,7 +1,7 @@
 import io
 import logging
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import uuid4
 
 import boto3
@@ -191,3 +191,21 @@ async def test_transactional_storage_keeps_deferred_delete_on_rollback() -> None
     await after_commit.rollback()
 
     assert storage.objects == {"p1/a": b"x"}
+
+
+class FailingPutStorage(InMemoryFileStorage):
+    """Stores the object, then fails, like an S3 timeout after the last part arrived."""
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        await super().put(key, file)
+        raise FileStorageError(f"timeout key={key}")
+
+
+async def test_transactional_storage_removes_object_of_a_failed_put_on_rollback() -> None:
+    storage, after_commit = FailingPutStorage(), AfterCommit()
+    with pytest.raises(FileStorageError):
+        await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
+
+    await after_commit.rollback()
+
+    assert storage.objects == {}

@@ -133,9 +133,13 @@ class TransactionalFileStorage:
         self._after_commit = after_commit
 
     async def put(self, key: str, file: BinaryIO) -> None:
-        """Store an object now; remove it again if the transaction rolls back."""
-        await self._storage.put(key, file)
+        """Store an object now; remove it again if the transaction rolls back.
+
+        The cleanup is queued first: a put that fails after S3 created the object (a timeout on
+        the last part) must not leave it behind. Deleting a key that does not exist is a no-op.
+        """
         self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
+        await self._storage.put(key, file)
 
     async def delete(self, key: str) -> None:
         """Delete an object."""
