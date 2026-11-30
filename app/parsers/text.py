@@ -30,16 +30,22 @@ def iter_lines(stream: BinaryIO, gzipped: bool, max_bytes: int) -> Iterator[str]
     if gzipped:
         chunks = _gunzip(chunks, max_bytes)
     decoder = codecs.getincrementaldecoder("utf-8-sig")()  # drops a BOM written by Windows tools
-    pending = ""
+    pending: list[
+        str
+    ] = []  # pieces of an unfinished line; joined once, so a long line stays linear
     for chunk in chunks:
         if b"\x00" in chunk:
             raise InvalidFileFormatError("file contains NUL bytes")
-        *lines, pending = (pending + _decode(decoder, chunk)).split("\n")
         # Only LF and CRLF end a line; str.splitlines also splits on form feed, U+2028 and others.
-        yield from (line.removesuffix("\r") for line in lines)
-    pending += _decode(decoder, b"", final=True)
-    if pending:
-        yield pending.removesuffix("\r")
+        *lines, rest = _decode(decoder, chunk).split("\n")
+        if lines:
+            lines[0] = "".join(pending) + lines[0]
+            pending.clear()
+            yield from (line.removesuffix("\r") for line in lines)
+        pending.append(rest)
+    last = "".join(pending) + _decode(decoder, b"", final=True)
+    if last:
+        yield last.removesuffix("\r")
 
 
 def _decode(decoder: codecs.IncrementalDecoder, chunk: bytes, final: bool = False) -> str:
