@@ -6,7 +6,7 @@ from tests.samples import VCF_HEADER, VCF_RECORDS, vcf_text
 
 
 def parse(*records: str, header: str = VCF_HEADER) -> list[ParsedVariant]:
-    return parse_vcf(vcf_text(*records, header=header).splitlines()).variants
+    return list(parse_vcf(vcf_text(*records, header=header).splitlines()).variants)
 
 
 def test_parses_fixed_columns() -> None:
@@ -49,8 +49,16 @@ def test_info_flag_is_true() -> None:
     assert first.info["DB"] is True
 
 
-def test_reference_only_site_is_skipped() -> None:
-    assert parse("chr1\t100\t.\tA\t.\t.\t.\t.") == []
+def test_reference_only_site_has_no_alt_and_no_af() -> None:
+    [variant] = parse("chr1\t100\t.\tA\t.\t30\tPASS\tAF=0;DP=7")
+
+    assert (variant.ref, variant.alt, variant.af, variant.qual, variant.info) == (
+        "A",
+        None,
+        None,
+        30.0,
+        {"AF": "0", "DP": "7"},
+    )
 
 
 def test_blank_lines_are_ignored() -> None:
@@ -125,9 +133,8 @@ def test_single_missing_af_applies_to_every_allele() -> None:
     assert [v.af for v in variants] == [None, None]
 
 
-def test_rejects_duplicate_variant() -> None:
-    with pytest.raises(InvalidFileFormatError):
-        parse(VCF_RECORDS[0], VCF_RECORDS[0])
+def test_repeated_variant_is_kept() -> None:
+    assert len(parse(VCF_RECORDS[0], VCF_RECORDS[0])) == 2
 
 
 def test_error_message_does_not_contain_file_content() -> None:

@@ -75,12 +75,10 @@ if needed clinvar_simplified.tsv; then
 fi
 
 # 3. Real VCF with AF (1000 Genomes phase 3, GRCh37): one chr22 region, sample columns dropped.
-# bcftools reads the remote index, so only the region is downloaded. Exact duplicates are
-# removed because the API rejects them.
+# bcftools reads the remote index, so only the region is downloaded.
 if command -v bcftools >/dev/null; then
     if needed 1kg_chr22_small.vcf.gz; then
-        bcftools view -G -r "$KG_REGION" -Ou "$KG_CHR22_URL" |
-            bcftools norm -d exact -Oz -o 1kg_chr22_small.vcf.gz
+        bcftools view -G -r "$KG_REGION" -Oz -o 1kg_chr22_small.vcf.gz "$KG_CHR22_URL"
         rm -f "$(basename "$KG_CHR22_URL").tbi"
     fi
 else

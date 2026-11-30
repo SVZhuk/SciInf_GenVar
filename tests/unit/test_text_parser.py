@@ -1,9 +1,11 @@
 import gzip
+import io
 
 import pytest
 
 from app.core.exceptions import InvalidFileFormatError, InvalidFilenameError
-from app.parsers.text import decode_lines, file_extension
+from app.parsers import text
+from app.parsers.text import file_extension, iter_lines
 
 VCF_EXTENSIONS = (".vcf.gz", ".vcf")
 
@@ -23,6 +25,10 @@ def test_file_extension_rejects_others(filename: str) -> None:
 
 
 LIMIT = 1024
+
+
+def decode_lines(data: bytes, gzipped: bool, max_bytes: int) -> list[str]:
+    return list(iter_lines(io.BytesIO(data), gzipped, max_bytes))
 
 
 def test_decode_lines_plain_text() -> None:
@@ -80,3 +86,41 @@ def test_decode_lines_rejects_bad_bytes(data: bytes, gzipped: bool) -> None:
 
 def test_decode_lines_drops_byte_order_mark() -> None:
     assert decode_lines(b"\xef\xbb\xbfa\n", False, LIMIT) == ["a"]
+
+
+@pytest.fixture
+def tiny_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read three bytes at a time, so lines and characters cross chunk boundaries."""
+    monkeypatch.setattr(text, "CHUNK_BYTES", 3)
+
+
+@pytest.mark.usefixtures("tiny_chunks")
+def test_iter_lines_joins_a_line_split_across_chunks() -> None:
+    assert decode_lines(b"abcdefg\r\nhi", False, LIMIT) == ["abcdefg", "hi"]
+
+
+@pytest.mark.usefixtures("tiny_chunks")
+def test_iter_lines_joins_a_character_split_across_chunks() -> None:
+    assert decode_lines("abé€\n".encode(), False, LIMIT) == ["abé€"]
+
+
+@pytest.mark.usefixtures("tiny_chunks")
+def test_iter_lines_reads_gzip_members_across_chunks() -> None:
+    data = gzip.compress(b"abc\n") + gzip.compress(b"def\n") + b"\x00" * 7
+
+    assert decode_lines(data, True, LIMIT) == ["abc", "def"]
+
+
+@pytest.mark.usefixtures("tiny_chunks")
+def test_iter_lines_stops_a_gzip_bomb_across_chunks() -> None:
+    with pytest.raises(InvalidFileFormatError, match="larger than"):
+        decode_lines(gzip.compress(b"A" * (LIMIT + 1)), True, LIMIT)
+
+
+@pytest.mark.usefixtures("tiny_chunks")
+def test_iter_lines_is_lazy() -> None:
+    lines = iter_lines(io.BytesIO(b"a\nbc\xff"), False, LIMIT)
+
+    assert next(lines) == "a"
+    with pytest.raises(InvalidFileFormatError):
+        next(lines)

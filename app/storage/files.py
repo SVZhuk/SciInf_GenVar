@@ -4,10 +4,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 from uuid import UUID
 
 import boto3
+from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import Settings
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def project_prefix(project_id: UUID) -> str:
+    """Return the key prefix shared by every file of a project."""
     return f"projects/{project_id}/"
 
 
@@ -31,9 +33,19 @@ def object_key(project_id: UUID, kind: str, file_id: UUID, extension: str) -> st
 
 
 class FileStorage(Protocol):
-    async def put(self, key: str, data: bytes) -> None: ...
-    async def delete(self, key: str) -> None: ...
-    async def delete_prefix(self, prefix: str) -> None: ...
+    """Object store operations the services need."""
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Store the content of a binary file, read from its start; the file may be closed after."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """Delete an object."""
+        ...
+
+    async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
+        ...
 
 
 class S3FileStorage:
@@ -43,16 +55,17 @@ class S3FileStorage:
         self._client = client
         self._bucket = bucket
 
-    async def put(self, key: str, data: bytes) -> None:
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Stream the file to S3 in parts; large files never sit in memory as a whole."""
+        file.seek(0)
         try:
-            await asyncio.to_thread(
-                self._client.put_object, Bucket=self._bucket, Key=key, Body=data
-            )
-        except (BotoCoreError, ClientError) as exc:
+            await asyncio.to_thread(self._client.upload_fileobj, file, self._bucket, key)
+        except (BotoCoreError, ClientError, S3UploadFailedError) as exc:
             raise FileStorageError(f"S3 could not store key={key}") from exc
-        logger.debug("Stored object key=%s bytes=%d", key, len(data))
+        logger.debug("Stored object key=%s", key)
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         try:
             await asyncio.to_thread(self._client.delete_object, Bucket=self._bucket, Key=key)
         except (BotoCoreError, ClientError) as exc:
@@ -60,6 +73,7 @@ class S3FileStorage:
         logger.debug("Deleted object key=%s", key)
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         try:
             count = await asyncio.to_thread(self._delete_prefix, prefix)
         except (BotoCoreError, ClientError) as exc:
@@ -90,36 +104,49 @@ class InMemoryFileStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
 
-    async def put(self, key: str, data: bytes) -> None:
-        self.objects[key] = data
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Store an object."""
+        file.seek(0)
+        self.objects[key] = file.read()
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         self.objects.pop(key, None)
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         for key in [key for key in self.objects if key.startswith(prefix)]:
             del self.objects[key]
 
 
-class DeleteAfterCommitStorage:
-    """Decorator: writes happen at once, deletes wait until the database commit has succeeded.
+class TransactionalFileStorage:
+    """Decorator that keeps the object store in step with the request transaction.
 
-    If the commit fails, the rows come back and their files are still there. If a delete fails
-    after the commit, the object is orphaned (no row points to it): logged, not raised, because
-    the client's delete has already succeeded.
+    A put happens at once and is undone if the transaction rolls back, including a failed commit,
+    so no object is left without a row. A delete waits until the commit has succeeded, so a
+    rollback brings back rows whose files are still there. A cleanup that fails leaves an orphaned
+    object (no row points to it): logged, not raised, because the outcome for the client is fixed.
     """
 
     def __init__(self, storage: FileStorage, after_commit: AfterCommit) -> None:
         self._storage = storage
         self._after_commit = after_commit
 
-    async def put(self, key: str, data: bytes) -> None:
-        await self._storage.put(key, data)
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Store an object now; remove it again if the transaction rolls back.
+
+        The cleanup is queued first: a put that fails after S3 created the object (a timeout on
+        the last part) must not leave it behind. Deleting a key that does not exist is a no-op.
+        """
+        self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
+        await self._storage.put(key, file)
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         self._after_commit.add(partial(self._run, self._storage.delete, key))
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         self._after_commit.add(partial(self._run, self._storage.delete_prefix, prefix))
 
     @staticmethod
@@ -127,7 +154,7 @@ class DeleteAfterCommitStorage:
         try:
             await delete(target)
         except FileStorageError as exc:
-            logger.error("Orphaned file after commit: %s", exc)
+            logger.error("Orphaned file: %s", exc)
 
 
 def build_file_storage(settings: Settings) -> S3FileStorage:

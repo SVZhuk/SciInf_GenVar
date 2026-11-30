@@ -1,3 +1,5 @@
+"""Request and response schemas for projects."""
+
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -15,12 +17,16 @@ ShortText = Annotated[
 
 
 class ProjectCreate(BaseModel):
+    """Fields a client sends to create a project."""
+
     name: ShortText
     lead_scientist: ShortText
     description: Annotated[str | None, Field(max_length=2000)] = None
 
 
 class ProjectRead(ProjectCreate):
+    """A project as returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     project_id: UUID

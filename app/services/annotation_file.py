@@ -1,14 +1,24 @@
 """ClinVar annotation file use cases: validate, count entries, store, list, delete."""
 
+import asyncio
 import logging
+import os
+import time
+from typing import BinaryIO
 from uuid import UUID, uuid4
 
 from app.core.exceptions import AnnotationFileNotFoundError
 from app.models import AnnotationFileModel
 from app.parsers.clinvar import parse_clinvar
+from app.parsers.text import iter_lines
 from app.repositories.annotation_file import AnnotationFileRepository
 from app.repositories.project import ProjectRepository
-from app.services.project_files import parse_upload, require_file, require_project
+from app.services.project_files import (
+    logged_rejection,
+    require_extension,
+    require_file,
+    require_project,
+)
 from app.storage.files import FileStorage, object_key
 
 logger = logging.getLogger(__name__)
@@ -17,6 +27,8 @@ ANNOTATION_EXTENSIONS = (".txt.gz", ".tsv.gz", ".txt", ".tsv")
 
 
 class AnnotationFileService:
+    """Business rules for annotation files."""
+
     def __init__(
         self,
         projects: ProjectRepository,
@@ -29,12 +41,14 @@ class AnnotationFileService:
         self._storage = storage
         self._max_bytes = max_bytes
 
-    async def upload(self, project_id: UUID, filename: str, data: bytes) -> AnnotationFileModel:
-        """Same order and consistency rules as VcfFileService.upload."""
+    async def upload(self, project_id: UUID, filename: str, file: BinaryIO) -> AnnotationFileModel:
+        """Same order and consistency rules as VcfFileService.upload; only counts are kept."""
+        start = time.perf_counter()
         await require_project(self._projects, project_id)
-        extension, summary = await parse_upload(
-            project_id, filename, data, ANNOTATION_EXTENSIONS, parse_clinvar, self._max_bytes
-        )
+        extension = require_extension(project_id, filename, ANNOTATION_EXTENSIONS)
+        with logged_rejection(project_id):
+            lines = iter_lines(file, extension.endswith(".gz"), self._max_bytes)
+            summary = await asyncio.to_thread(parse_clinvar, lines)
         if summary.invalid_count:
             logger.warning(
                 "Annotation file has %d invalid entries project_id=%s",
@@ -51,23 +65,32 @@ class AnnotationFileService:
             entry_count=summary.entry_count,
         )
         await self._annotation_files.add(annotation_file)
-        await self._storage.put(annotation_file.s3_key, data)
+        size = file.seek(0, os.SEEK_END)  # before the put: boto3 closes the file when done
+        await self._storage.put(annotation_file.s3_key, file)
         logger.info(
-            "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d",
+            "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d "
+            "invalid=%d bytes=%d duration_ms=%.1f",
             annotation_file_id,
             project_id,
             summary.column_format,
             summary.entry_count,
+            summary.invalid_count,
+            size,
+            (time.perf_counter() - start) * 1000,
         )
         return annotation_file
 
-    async def list_annotation_files(self, project_id: UUID) -> list[AnnotationFileModel]:
+    async def list_annotation_files(
+        self, project_id: UUID, limit: int, offset: int
+    ) -> list[AnnotationFileModel]:
+        """List a page of the annotation files of a project."""
         await require_project(self._projects, project_id)
-        return await self._annotation_files.list_for_project(project_id)
+        return await self._annotation_files.list_for_project(project_id, limit, offset)
 
     async def get_annotation_file(
         self, project_id: UUID, annotation_file_id: UUID
     ) -> AnnotationFileModel:
+        """Return one annotation file of a project."""
         return await require_file(
             self._projects,
             self._annotation_files,
@@ -77,6 +100,7 @@ class AnnotationFileService:
         )
 
     async def delete_annotation_file(self, project_id: UUID, annotation_file_id: UUID) -> None:
+        """Delete an annotation file of a project."""
         annotation_file = await require_file(
             self._projects,
             self._annotation_files,

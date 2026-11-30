@@ -1,11 +1,14 @@
 from uuid import uuid4
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_annotation_file_service
+from app.api.uploads import MULTIPART_OVERHEAD_BYTES
 from app.core.config import Settings
 from app.main import create_app
 from app.services.annotation_file import AnnotationFileService
+from app.storage.files import InMemoryFileStorage
 from tests.api.helpers import PROJECTS, create_project, upload
 from tests.samples import sample_clinvar
 
@@ -147,3 +150,45 @@ async def test_delete_in_unknown_project_returns_404(client: AsyncClient) -> Non
     response = await client.delete(f"{annotation_url(str(uuid4()))}{uuid4()}")
 
     assert response.status_code == 404
+
+
+async def test_list_pages_files(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+    second = await upload(client, annotation_url(project_id), "b.txt", sample_clinvar())
+
+    response = await client.get(annotation_url(project_id), params={"limit": 1, "offset": 1})
+
+    assert response.json() == [second]
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 1001}, {"offset": -1}])
+async def test_list_invalid_page_returns_422(client: AsyncClient, params: dict[str, int]) -> None:
+    project_id = await create_project(client)
+
+    response = await client.get(annotation_url(project_id), params=params)
+
+    assert response.status_code == 422
+
+
+async def test_same_file_uploaded_twice_is_stored_twice(
+    client: AsyncClient, storage: InMemoryFileStorage
+) -> None:
+    project_id = await create_project(client)
+
+    first = await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+    second = await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+
+    assert first["annotation_file_id"] != second["annotation_file_id"]
+    assert len(storage.objects) == 2
+
+
+async def test_announced_oversized_body_is_rejected_before_parsing(settings: Settings) -> None:
+    app = create_app(settings.model_copy(update={"max_upload_bytes": 10}))
+    body = b"x" * (MULTIPART_OVERHEAD_BYTES + 11)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            annotation_url(str(uuid4())), files={"file": ("clinvar.txt", body)}
+        )
+
+    assert response.status_code == 413

@@ -10,6 +10,8 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
 class Settings(BaseSettings):
+    """Typed application settings."""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: SecretStr
@@ -22,4 +24,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the cached settings."""
     return Settings()  # pyright: ignore[reportCallIssue]  (from the environment)

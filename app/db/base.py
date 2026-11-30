@@ -1,3 +1,5 @@
+"""Declarative base for the table models."""
+
 from sqlalchemy import MetaData
 from sqlalchemy.orm import DeclarativeBase
 
@@ -11,4 +13,6 @@ NAMING_CONVENTION = {
 
 
 class Base(DeclarativeBase):
+    """Base class of every table model."""
+
     metadata = MetaData(naming_convention=NAMING_CONVENTION)

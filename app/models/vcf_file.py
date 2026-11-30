@@ -1,3 +1,5 @@
+"""Table models for VCF files and their variants."""
+
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -10,6 +12,8 @@ from app.models.project_file import ProjectFileMixin
 
 
 class VcfFileModel(ProjectFileMixin, Base):
+    """An uploaded VCF file."""
+
     __tablename__ = "vcf_files"
 
     vcf_file_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -19,9 +23,11 @@ class VcfFileModel(ProjectFileMixin, Base):
 
 
 class VariantModel(Base):
+    """One variant row of a VCF file."""
+
     __tablename__ = "variants"
     # No unique (vcf_file_id, chrom, pos, ref, alt): a B-tree entry is limited to about 2.7 KB
-    # and long indel alleles exceed it. The parser rejects duplicates instead.
+    # and long indel alleles exceed it. A file may repeat a variant; every line is stored.
     __table_args__ = (
         Index("ix_variants_vcf_file_id_variant_id", "vcf_file_id", "variant_id"),
         Index("ix_variants_chrom_pos", "chrom", "pos"),
@@ -35,7 +41,7 @@ class VariantModel(Base):
     pos: Mapped[int] = mapped_column(BigInteger)
     vcf_id: Mapped[str | None] = mapped_column(Text)
     ref: Mapped[str] = mapped_column(Text)
-    alt: Mapped[str] = mapped_column(Text)
+    alt: Mapped[str | None] = mapped_column(Text)  # None for a reference-only line
     qual: Mapped[float | None]
     filter: Mapped[str | None] = mapped_column(Text)
     af: Mapped[float | None]

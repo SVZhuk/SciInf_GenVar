@@ -1,5 +1,6 @@
 """ClinVar tab-separated summary parser: detects the column format and counts valid entries."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -29,26 +30,42 @@ UNKNOWN_VALUES = frozenset({"", "na", "-"})
 
 
 class ClinVarFormat(StrEnum):
+    """Layout of a ClinVar annotation file."""
+
     FULL = "full"
     SIMPLIFIED = "simplified"
 
 
 @dataclass(frozen=True, slots=True)
 class ClinVarSummary:
+    """Counts extracted from a ClinVar file."""
+
     column_format: ClinVarFormat
     entry_count: int
     invalid_count: int
 
 
-def parse_clinvar(lines: list[str]) -> ClinVarSummary:
-    if not lines:
+def parse_clinvar(lines: Iterable[str]) -> ClinVarSummary:
+    """Parse the lines of a ClinVar file, one at a time.
+
+    A row is a valid entry when it has as many fields as the header, AlleleID, Start and Stop are
+    positive integers with Start <= Stop, and Chromosome is known (not empty, "na" or "-"). Any
+    other non-blank row is skipped and counted as invalid; blank lines are ignored.
+
+    Raises:
+        InvalidFileFormatError: The file is empty, the header matches no known format, or no row
+            is a valid entry.
+    """
+    rows = iter(lines)
+    first = next(rows, None)
+    if first is None:
         raise InvalidFileFormatError("file is empty")
-    header = lines[0].removeprefix("#").split("\t")
+    header = first.removeprefix("#").split("\t")
     column_format = _detect_format(header)
     column = {name: index for index, name in enumerate(header)}
 
     valid = invalid = 0
-    for line in lines[1:]:
+    for line in rows:
         if not line.strip():
             continue
         fields = line.split("\t")

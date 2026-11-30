@@ -1,6 +1,7 @@
+import io
 import logging
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import uuid4
 
 import boto3
@@ -12,9 +13,9 @@ from app.core.config import Settings
 from app.core.exceptions import FileStorageError
 from app.db.unit_of_work import AfterCommit
 from app.storage.files import (
-    DeleteAfterCommitStorage,
     InMemoryFileStorage,
     S3FileStorage,
+    TransactionalFileStorage,
     build_file_storage,
     object_key,
     project_prefix,
@@ -47,14 +48,14 @@ def test_object_key_is_under_project_prefix() -> None:
 
 
 async def test_s3_put_writes_object(s3_client: S3Client) -> None:
-    await S3FileStorage(s3_client, BUCKET).put("a/b.vcf", b"data")
+    await S3FileStorage(s3_client, BUCKET).put("a/b.vcf", io.BytesIO(b"data"))
 
     assert s3_client.get_object(Bucket=BUCKET, Key="a/b.vcf")["Body"].read() == b"data"
 
 
 async def test_s3_delete_removes_object(s3_client: S3Client) -> None:
     storage = S3FileStorage(s3_client, BUCKET)
-    await storage.put("a/b.vcf", b"data")
+    await storage.put("a/b.vcf", io.BytesIO(b"data"))
 
     await storage.delete("a/b.vcf")
 
@@ -64,7 +65,7 @@ async def test_s3_delete_removes_object(s3_client: S3Client) -> None:
 async def test_s3_delete_prefix_keeps_other_prefixes(s3_client: S3Client) -> None:
     storage = S3FileStorage(s3_client, BUCKET)
     for key in ["p1/a", "p1/b", "p2/c"]:
-        await storage.put(key, b"x")
+        await storage.put(key, io.BytesIO(b"x"))
 
     await storage.delete_prefix("p1/")
 
@@ -91,8 +92,8 @@ async def test_in_memory_delete_missing_key_is_a_no_op() -> None:
 
 async def test_in_memory_delete_prefix() -> None:
     storage = InMemoryFileStorage()
-    await storage.put("p1/a", b"x")
-    await storage.put("p2/b", b"y")
+    await storage.put("p1/a", io.BytesIO(b"x"))
+    await storage.put("p2/b", io.BytesIO(b"y"))
 
     await storage.delete_prefix("p1/")
 
@@ -103,7 +104,7 @@ async def test_s3_delete_prefix_raises_on_partial_failure(
     s3_client: S3Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = S3FileStorage(s3_client, BUCKET)
-    await storage.put("p1/a", b"x")
+    await storage.put("p1/a", io.BytesIO(b"x"))
 
     def refuse(**_: object) -> dict[str, Any]:  # S3 reports per-key failures with HTTP 200
         return {"Errors": [{"Key": "p1/a", "Code": "AccessDenied"}]}
@@ -121,7 +122,7 @@ async def test_s3_delete_prefix_client_error_becomes_storage_error(s3_client: S3
 
 async def test_s3_put_client_error_becomes_storage_error(s3_client: S3Client) -> None:
     with pytest.raises(FileStorageError):
-        await S3FileStorage(s3_client, "missing-bucket").put("a", b"data")
+        await S3FileStorage(s3_client, "missing-bucket").put("a", io.BytesIO(b"data"))
 
 
 async def test_s3_delete_client_error_becomes_storage_error(s3_client: S3Client) -> None:
@@ -136,9 +137,9 @@ class BrokenStorage(InMemoryFileStorage):
 
 async def test_deferred_storage_writes_at_once_and_deletes_after_commit() -> None:
     storage, after_commit = InMemoryFileStorage(), AfterCommit()
-    deferred = DeleteAfterCommitStorage(storage, after_commit)
-    await deferred.put("p1/a", b"x")
-    await deferred.put("p2/b", b"y")
+    deferred = TransactionalFileStorage(storage, after_commit)
+    await deferred.put("p1/a", io.BytesIO(b"x"))
+    await deferred.put("p2/b", io.BytesIO(b"y"))
 
     await deferred.delete("p1/a")
     await deferred.delete_prefix("p2/")
@@ -153,7 +154,7 @@ async def test_deferred_storage_logs_failed_delete_instead_of_raising(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     after_commit = AfterCommit()
-    await DeleteAfterCommitStorage(BrokenStorage(), after_commit).delete("p1/a")
+    await TransactionalFileStorage(BrokenStorage(), after_commit).delete("p1/a")
 
     await after_commit.run()
 
@@ -161,3 +162,50 @@ async def test_deferred_storage_logs_failed_delete_instead_of_raising(
         record.levelno == logging.ERROR and "p1/a" in record.getMessage()
         for record in caplog.records
     )
+
+
+async def test_transactional_storage_removes_written_object_on_rollback() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
+
+    await after_commit.rollback()
+
+    assert storage.objects == {}
+
+
+async def test_transactional_storage_keeps_written_object_on_commit() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
+
+    await after_commit.run()
+    await after_commit.rollback()  # the queues are cleared once the transaction has ended
+
+    assert storage.objects == {"p1/a": b"x"}
+
+
+async def test_transactional_storage_keeps_deferred_delete_on_rollback() -> None:
+    storage, after_commit = InMemoryFileStorage(), AfterCommit()
+    await storage.put("p1/a", io.BytesIO(b"x"))
+    await TransactionalFileStorage(storage, after_commit).delete("p1/a")
+
+    await after_commit.rollback()
+
+    assert storage.objects == {"p1/a": b"x"}
+
+
+class FailingPutStorage(InMemoryFileStorage):
+    """Stores the object, then fails, like an S3 timeout after the last part arrived."""
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        await super().put(key, file)
+        raise FileStorageError(f"timeout key={key}")
+
+
+async def test_transactional_storage_removes_object_of_a_failed_put_on_rollback() -> None:
+    storage, after_commit = FailingPutStorage(), AfterCommit()
+    with pytest.raises(FileStorageError):
+        await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
+
+    await after_commit.rollback()
+
+    assert storage.objects == {}

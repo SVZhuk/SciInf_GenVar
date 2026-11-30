@@ -1,7 +1,12 @@
-"""VCF parser: pure functions, no IO. A multi-allelic line becomes one variant per ALT allele."""
+"""VCF parser: pure functions over lines, no IO of its own.
+
+A multi-allelic line becomes one variant per ALT allele; a reference-only line (ALT is .) becomes
+one variant with no ALT and no allele frequency. Repeated variants are kept, as in the file.
+"""
 
 import math
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from app.core.exceptions import InvalidFileFormatError
@@ -25,11 +30,13 @@ type InfoValue = str | bool
 
 @dataclass(frozen=True, slots=True)
 class ParsedVariant:
+    """One variant parsed from a VCF line."""
+
     chrom: str
     pos: int
     vcf_id: str | None
     ref: str
-    alt: str
+    alt: str | None
     qual: float | None
     filter: str | None
     af: float | None
@@ -38,33 +45,34 @@ class ParsedVariant:
 
 @dataclass(frozen=True, slots=True)
 class ParsedVcf:
+    """A VCF file whose header has been read; its variants are parsed as they are consumed."""
+
     sample_count: int
-    variants: list[ParsedVariant]
+    variants: Iterator[ParsedVariant]
 
 
-def parse_vcf(lines: list[str]) -> ParsedVcf:
-    if not lines or not lines[0].startswith(FILEFORMAT_PREFIX):
+def parse_vcf(lines: Iterable[str]) -> ParsedVcf:
+    """Read the meta lines and the header now; the data lines lazily, so memory stays flat."""
+    numbered = enumerate(lines, 1)
+    _, first = next(numbered, (1, ""))
+    if not first.startswith(FILEFORMAT_PREFIX):
         raise InvalidFileFormatError("first line must be ##fileformat=VCFv4.x", 1)
-    header_no = next((no for no, line in enumerate(lines, 1) if not line.startswith("##")), None)
-    if header_no is None or tuple(lines[header_no - 1].split("\t")[:8]) != HEADER_COLUMNS:
+    header_no, header_line = next(
+        ((no, line) for no, line in numbered if not line.startswith("##")), (None, "")
+    )
+    header = header_line.split("\t")
+    if header_no is None or tuple(header[: len(HEADER_COLUMNS)]) != HEADER_COLUMNS:
         raise InvalidFileFormatError(
             "expected the header #CHROM POS ID REF ALT QUAL FILTER INFO", header_no
         )
-    header = lines[header_no - 1].split("\t")
     sample_count = max(len(header) - FIXED_COLUMNS_WITH_FORMAT, 0)
+    return ParsedVcf(sample_count=sample_count, variants=_parse_records(numbered))
 
-    variants: list[ParsedVariant] = []
-    seen: set[tuple[str, int, str, str]] = set()
-    for no, line in enumerate(lines[header_no:], start=header_no + 1):
-        if not line.strip():
-            continue
-        for variant in _parse_record(line, no):
-            key = (variant.chrom, variant.pos, variant.ref, variant.alt)
-            if key in seen:
-                raise InvalidFileFormatError("duplicate variant (CHROM, POS, REF, ALT)", no)
-            seen.add(key)
-            variants.append(variant)
-    return ParsedVcf(sample_count=sample_count, variants=variants)
+
+def _parse_records(numbered: Iterator[tuple[int, str]]) -> Iterator[ParsedVariant]:
+    for no, line in numbered:
+        if line.strip():
+            yield from _parse_record(line, no)
 
 
 def _parse_record(line: str, no: int) -> list[ParsedVariant]:
@@ -80,13 +88,17 @@ def _parse_record(line: str, no: int) -> list[ParsedVariant]:
         raise InvalidFileFormatError("POS must be a positive integer", no)
     if not REF_PATTERN.fullmatch(ref):
         raise InvalidFileFormatError("REF must contain only A, C, G, T, N", no)
-    if alt == MISSING:
-        return []  # a reference-only site has no variant to store
-    alts = alt.split(",")
-    if not all(ALT_PATTERN.fullmatch(allele) for allele in alts):
-        raise InvalidFileFormatError("ALT has an invalid allele", no)
     info_fields = _parse_info(info, no)
-    frequencies = _allele_frequencies(info_fields.get("AF"), len(alts), no)
+    alts: list[str | None]
+    frequencies: list[float | None]
+    if alt == MISSING:  # reference-only site: no ALT allele, so no allele frequency
+        alts, frequencies = [None], [None]
+    else:
+        alleles = alt.split(",")
+        if not all(ALT_PATTERN.fullmatch(allele) for allele in alleles):
+            raise InvalidFileFormatError("ALT has an invalid allele", no)
+        alts = [*alleles]
+        frequencies = _allele_frequencies(info_fields.get("AF"), len(alts), no)
     return [
         ParsedVariant(
             chrom=chrom,

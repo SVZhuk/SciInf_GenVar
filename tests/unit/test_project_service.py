@@ -1,3 +1,4 @@
+import io
 import logging
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -64,8 +65,8 @@ async def test_delete_project_removes_its_files(
 ) -> None:
     project = await service.create_project(new_project())
     other = await service.create_project(new_project("other"))
-    await storage.put(f"projects/{project.project_id}/vcf/a.vcf", b"x")
-    await storage.put(f"projects/{other.project_id}/vcf/b.vcf", b"y")
+    await storage.put(f"projects/{project.project_id}/vcf/a.vcf", io.BytesIO(b"x"))
+    await storage.put(f"projects/{other.project_id}/vcf/b.vcf", io.BytesIO(b"y"))
 
     await service.delete_project(project.project_id)
 

@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import AnnotationFileServiceDep, UploadDep
+from app.api.v1.pagination import DEFAULT_PAGE_SIZE, Limit, Offset
 from app.schemas.annotation_file import AnnotationFileRead
 
 router = APIRouter(prefix="/projects/{project_id}/annotation", tags=["annotation files"])
@@ -18,7 +19,8 @@ async def upload_annotation_file(
     request: Request,
     response: Response,
 ) -> AnnotationFileRead:
-    annotation_file = await service.upload(project_id, upload.filename, upload.data)
+    """Upload an annotation file to a project."""
+    annotation_file = await service.upload(project_id, upload.filename, upload.file)
     response.headers["Location"] = str(
         request.url_for(
             "get_annotation_file",
@@ -31,9 +33,13 @@ async def upload_annotation_file(
 
 @router.get("/")
 async def list_annotation_files(
-    project_id: UUID, service: AnnotationFileServiceDep
+    project_id: UUID,
+    service: AnnotationFileServiceDep,
+    limit: Limit = DEFAULT_PAGE_SIZE,
+    offset: Offset = 0,
 ) -> list[AnnotationFileRead]:
-    annotation_files = await service.list_annotation_files(project_id)
+    """List a page of the annotation files of a project, oldest first."""
+    annotation_files = await service.list_annotation_files(project_id, limit, offset)
     return [AnnotationFileRead.model_validate(item) for item in annotation_files]
 
 
@@ -41,6 +47,7 @@ async def list_annotation_files(
 async def get_annotation_file(
     project_id: UUID, annotation_id: UUID, service: AnnotationFileServiceDep
 ) -> AnnotationFileRead:
+    """Return one annotation file."""
     annotation_file = await service.get_annotation_file(project_id, annotation_id)
     return AnnotationFileRead.model_validate(annotation_file)
 
@@ -49,4 +56,5 @@ async def get_annotation_file(
 async def delete_annotation_file(
     project_id: UUID, annotation_id: UUID, service: AnnotationFileServiceDep
 ) -> None:
+    """Delete an annotation file."""
     await service.delete_annotation_file(project_id, annotation_id)
