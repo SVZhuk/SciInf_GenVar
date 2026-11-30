@@ -1,5 +1,6 @@
 """ClinVar tab-separated summary parser: detects the column format and counts valid entries."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -44,16 +45,18 @@ class ClinVarSummary:
     invalid_count: int
 
 
-def parse_clinvar(lines: list[str]) -> ClinVarSummary:
-    """Parse the lines of a ClinVar file."""
-    if not lines:
+def parse_clinvar(lines: Iterable[str]) -> ClinVarSummary:
+    """Parse the lines of a ClinVar file, one at a time."""
+    rows = iter(lines)
+    first = next(rows, None)
+    if first is None:
         raise InvalidFileFormatError("file is empty")
-    header = lines[0].removeprefix("#").split("\t")
+    header = first.removeprefix("#").split("\t")
     column_format = _detect_format(header)
     column = {name: index for index, name in enumerate(header)}
 
     valid = invalid = 0
-    for line in lines[1:]:
+    for line in rows:
         if not line.strip():
             continue
         fields = line.split("\t")

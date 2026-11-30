@@ -1,4 +1,4 @@
-"""VCF parser: pure functions, no IO.
+"""VCF parser: pure functions over lines, no IO of its own.
 
 A multi-allelic line becomes one variant per ALT allele; a reference-only line (ALT is .) becomes
 one variant with no ALT and no allele frequency. Repeated variants are kept, as in the file.
@@ -6,6 +6,7 @@ one variant with no ALT and no allele frequency. Repeated variants are kept, as 
 
 import math
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from app.core.exceptions import InvalidFileFormatError
@@ -44,29 +45,34 @@ class ParsedVariant:
 
 @dataclass(frozen=True, slots=True)
 class ParsedVcf:
-    """The variants parsed from a VCF file."""
+    """A VCF file whose header has been read; its variants are parsed as they are consumed."""
 
     sample_count: int
-    variants: list[ParsedVariant]
+    variants: Iterator[ParsedVariant]
 
 
-def parse_vcf(lines: list[str]) -> ParsedVcf:
-    """Parse the lines of a VCF file."""
-    if not lines or not lines[0].startswith(FILEFORMAT_PREFIX):
+def parse_vcf(lines: Iterable[str]) -> ParsedVcf:
+    """Read the meta lines and the header now; the data lines lazily, so memory stays flat."""
+    numbered = enumerate(lines, 1)
+    _, first = next(numbered, (1, ""))
+    if not first.startswith(FILEFORMAT_PREFIX):
         raise InvalidFileFormatError("first line must be ##fileformat=VCFv4.x", 1)
-    header_no = next((no for no, line in enumerate(lines, 1) if not line.startswith("##")), None)
-    if header_no is None or tuple(lines[header_no - 1].split("\t")[:8]) != HEADER_COLUMNS:
+    header_no, header_line = next(
+        ((no, line) for no, line in numbered if not line.startswith("##")), (None, "")
+    )
+    header = header_line.split("\t")
+    if header_no is None or tuple(header[: len(HEADER_COLUMNS)]) != HEADER_COLUMNS:
         raise InvalidFileFormatError(
             "expected the header #CHROM POS ID REF ALT QUAL FILTER INFO", header_no
         )
-    header = lines[header_no - 1].split("\t")
     sample_count = max(len(header) - FIXED_COLUMNS_WITH_FORMAT, 0)
+    return ParsedVcf(sample_count=sample_count, variants=_parse_records(numbered))
 
-    variants: list[ParsedVariant] = []
-    for no, line in enumerate(lines[header_no:], start=header_no + 1):
+
+def _parse_records(numbered: Iterator[tuple[int, str]]) -> Iterator[ParsedVariant]:
+    for no, line in numbered:
         if line.strip():
-            variants.extend(_parse_record(line, no))
-    return ParsedVcf(sample_count=sample_count, variants=variants)
+            yield from _parse_record(line, no)
 
 
 def _parse_record(line: str, no: int) -> list[ParsedVariant]:

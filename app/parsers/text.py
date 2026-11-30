@@ -1,10 +1,16 @@
-"""Helpers shared by the file parsers: filename check and decoding bytes into lines."""
+"""Helpers shared by the file parsers: filename check and streaming a file as lines."""
 
+import codecs
 import zlib
+from collections.abc import Iterator
+from functools import partial
+from itertools import chain
+from typing import BinaryIO
 
 from app.core.exceptions import InvalidFileFormatError, InvalidFilenameError
 
 MAX_FILENAME_LENGTH = 255
+CHUNK_BYTES = 1024 * 1024
 GZIP_MAGIC = b"\x1f\x8b"
 GZIP_WBITS = zlib.MAX_WBITS | 16  # expect a gzip header and trailer
 
@@ -18,40 +24,56 @@ def file_extension(filename: str, allowed: tuple[str, ...]) -> str:
     return extension
 
 
-def decode_lines(data: bytes, gzipped: bool, max_bytes: int) -> list[str]:
-    """Decode file bytes into lines, gunzipping first when needed."""
+def iter_lines(stream: BinaryIO, gzipped: bool, max_bytes: int) -> Iterator[str]:
+    """Yield the lines of a UTF-8 file, gunzipping first when needed; holds one chunk at a time."""
+    chunks: Iterator[bytes] = iter(partial(stream.read, CHUNK_BYTES), b"")
     if gzipped:
-        data = _gunzip(data, max_bytes)
-    if b"\x00" in data:
-        raise InvalidFileFormatError("file contains NUL bytes")
+        chunks = _gunzip(chunks, max_bytes)
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()  # drops a BOM written by Windows tools
+    pending = ""
+    for chunk in chunks:
+        if b"\x00" in chunk:
+            raise InvalidFileFormatError("file contains NUL bytes")
+        *lines, pending = (pending + _decode(decoder, chunk)).split("\n")
+        # Only LF and CRLF end a line; str.splitlines also splits on form feed, U+2028 and others.
+        yield from (line.removesuffix("\r") for line in lines)
+    pending += _decode(decoder, b"", final=True)
+    if pending:
+        yield pending.removesuffix("\r")
+
+
+def _decode(decoder: codecs.IncrementalDecoder, chunk: bytes, final: bool = False) -> str:
     try:
-        text = data.decode("utf-8-sig")  # drops a byte order mark written by Windows tools
+        return decoder.decode(chunk, final)
     except UnicodeDecodeError as exc:
         raise InvalidFileFormatError("file is not UTF-8 text") from exc
-    if not text:
-        return []
-    # Only LF and CRLF end a line; str.splitlines also splits on form feed, U+2028 and others.
-    return [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")]
 
 
-def _gunzip(data: bytes, max_bytes: int) -> bytes:
-    """Decompress at most max_bytes, so a small gzip bomb cannot exhaust memory.
+def _gunzip(chunks: Iterator[bytes], max_bytes: int) -> Iterator[bytes]:
+    """Decompress at most max_bytes in all, so a small gzip bomb cannot exhaust memory.
 
     bgzip, the usual VCF compressor, writes many gzip members back to back; read them all.
     Zero bytes after the last member are padding (like gzip -d, ignore them).
     """
-    if not data.startswith(GZIP_MAGIC):
+    first = next(chunks, b"")
+    if not first.startswith(GZIP_MAGIC):
         raise InvalidFileFormatError("file ends with .gz but is not gzip compressed")
-    output = bytearray()
-    while data.strip(b"\x00"):
-        member = zlib.decompressobj(wbits=GZIP_WBITS)
-        try:
-            output += member.decompress(data, max_bytes + 1 - len(output))
-        except zlib.error as exc:
-            raise InvalidFileFormatError("gzip data is corrupt") from exc
-        if len(output) > max_bytes:
-            raise InvalidFileFormatError(f"decompressed file is larger than {max_bytes} bytes")
-        if not member.eof:
-            raise InvalidFileFormatError("gzip data is truncated")
-        data = member.unused_data
-    return bytes(output)
+    member = zlib.decompressobj(wbits=GZIP_WBITS)
+    total = 0
+    for data in chain([first], chunks):
+        while data:
+            if member.eof:
+                if not data.strip(b"\x00"):
+                    break
+                member = zlib.decompressobj(wbits=GZIP_WBITS)
+            try:
+                output = member.decompress(data, min(CHUNK_BYTES, max_bytes + 1 - total))
+            except zlib.error as exc:
+                raise InvalidFileFormatError("gzip data is corrupt") from exc
+            total += len(output)
+            if total > max_bytes:
+                raise InvalidFileFormatError(f"decompressed file is larger than {max_bytes} bytes")
+            yield output
+            data = member.unused_data if member.eof else member.unconsumed_tail
+    if not member.eof:
+        raise InvalidFileFormatError("gzip data is truncated")

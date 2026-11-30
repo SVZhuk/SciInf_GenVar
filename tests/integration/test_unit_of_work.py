@@ -1,5 +1,6 @@
 """get_session runs commit actions after a commit and rollback actions after a rollback."""
 
+import io
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import cast
@@ -53,7 +54,7 @@ async def put_then_fail_commit(
     engine: AsyncEngine, storage: InMemoryFileStorage, after_commit: AfterCommit
 ) -> None:
     async with asynccontextmanager(get_session)(fake_request(engine), after_commit) as session:
-        await TransactionalFileStorage(storage, after_commit).put("p1/a", b"x")
+        await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
         # A deferred constraint is checked at COMMIT, so the commit itself fails.
         await session.execute(
             text(

@@ -1,7 +1,9 @@
 """Upload size limits: an early check on the request header and an exact one on the file."""
 
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from fastapi import Request, Response, UploadFile
 
@@ -14,10 +16,10 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024  # boundaries and part headers around the f
 
 @dataclass(frozen=True, slots=True)
 class Upload:
-    """An uploaded file read into memory."""
+    """An uploaded file, spooled by Starlette (in memory up to 1 MB, on disk above)."""
 
     filename: str
-    data: bytes
+    file: BinaryIO
 
 
 async def reject_oversized_requests(
@@ -33,9 +35,10 @@ async def reject_oversized_requests(
     return await call_next(request)
 
 
-async def read_upload(file: UploadFile, max_bytes: int) -> Upload:
-    """Exact check on the file itself; also covers bodies sent without Content-Length."""
-    data = await file.read(max_bytes + 1)  # one byte more than allowed is enough to know
-    if len(data) > max_bytes:
+def check_upload(file: UploadFile, max_bytes: int) -> Upload:
+    """Exact check on the spooled file; also covers bodies sent without Content-Length."""
+    size = file.file.seek(0, os.SEEK_END)  # moves the file position only, reads nothing
+    file.file.seek(0)
+    if size > max_bytes:
         raise PayloadTooLargeError(max_bytes)
-    return Upload(file.filename or "", data)
+    return Upload(file.filename or "", file.file)

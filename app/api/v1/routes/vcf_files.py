@@ -20,7 +20,7 @@ async def upload_vcf_file(
     response: Response,
 ) -> VcfFileRead:
     """Upload and parse a VCF file."""
-    vcf_file = await service.upload(project_id, upload.filename, upload.data)
+    vcf_file = await service.upload(project_id, upload.filename, upload.file)
     response.headers["Location"] = str(
         request.url_for("get_vcf_file", project_id=project_id, vcf_id=vcf_file.vcf_file_id)
     )

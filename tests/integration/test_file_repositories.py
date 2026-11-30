@@ -68,7 +68,8 @@ async def test_add_inserts_variants_in_batches(
 ) -> None:
     variants = [variant(pos) for pos in range(1, INSERT_BATCH_SIZE + 2)]
 
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), variants)
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, variants)
 
     assert vcf_file.uploaded_at is not None
     assert await count_variants(session) == INSERT_BATCH_SIZE + 1
@@ -77,7 +78,8 @@ async def test_add_inserts_variants_in_batches(
 async def test_list_variants_round_trips_jsonb_and_pages(
     vcf_files: SqlAlchemyVcfFileRepository, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [variant(1), variant(2)])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [variant(1), variant(2)])
 
     [second] = await vcf_files.list_variants(vcf_file.vcf_file_id, limit=1, offset=1)
 
@@ -87,14 +89,16 @@ async def test_list_variants_round_trips_jsonb_and_pages(
 async def test_get_is_scoped_to_project(
     vcf_files: SqlAlchemyVcfFileRepository, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [])
 
     assert await vcf_files.get(project_id, vcf_file.vcf_file_id) is vcf_file
     assert await vcf_files.get(uuid4(), vcf_file.vcf_file_id) is None
 
 
 async def test_list_for_project(vcf_files: SqlAlchemyVcfFileRepository, project_id: UUID) -> None:
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [])
 
     assert await vcf_files.list_for_project(project_id) == [vcf_file]
 
@@ -102,7 +106,8 @@ async def test_list_for_project(vcf_files: SqlAlchemyVcfFileRepository, project_
 async def test_delete_cascades_to_variants(
     vcf_files: SqlAlchemyVcfFileRepository, session: AsyncSession, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [variant(1)])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [variant(1)])
 
     await vcf_files.delete(vcf_file)
 
@@ -114,7 +119,8 @@ async def test_long_alleles_are_stored(
 ) -> None:
     deletion = ParsedVariant("chr1", 1, None, "A" * 10_000, "A", None, None, None, {})
 
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [deletion])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [deletion])
 
     [stored] = await vcf_files.list_variants(vcf_file.vcf_file_id, limit=1, offset=0)
     assert len(stored.ref) == 10_000
@@ -126,7 +132,8 @@ async def test_deleting_project_cascades_to_files(
     session: AsyncSession,
     project_id: UUID,
 ) -> None:
-    await vcf_files.add(new_vcf_file(project_id), [variant(1)])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [variant(1)])
     await annotation_files.add(new_annotation_file(project_id))
     projects = SqlAlchemyProjectRepository(session)
     project = await projects.get(project_id)
@@ -157,7 +164,8 @@ async def test_annotation_add_get_list_delete(
 async def test_delete_twice_reports_missing_row(
     vcf_files: SqlAlchemyVcfFileRepository, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_files.add(new_vcf_file(project_id), [])
+    vcf_file = await vcf_files.add(new_vcf_file(project_id))
+    await vcf_files.add_variants(vcf_file.vcf_file_id, [])
 
     assert await vcf_files.delete(vcf_file) is True
     assert await vcf_files.delete(vcf_file) is False

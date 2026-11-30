@@ -1,6 +1,8 @@
 import gzip
+import io
 import logging
 import threading
+from collections.abc import Iterable
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -24,7 +26,7 @@ from tests.samples import sample_vcf
 async def test_upload_stores_metadata_variants_and_file(
     vcf_service: VcfFileService, storage: InMemoryFileStorage, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     _, variants = await vcf_service.get_vcf_file(project_id, vcf_file.vcf_file_id, 100, 0)
     assert (vcf_file.filename, vcf_file.variant_count, vcf_file.sample_count) == ("calls.vcf", 3, 0)
@@ -33,13 +35,15 @@ async def test_upload_stores_metadata_variants_and_file(
 
 
 async def test_upload_key_is_built_by_server(vcf_service: VcfFileService, project_id: UUID) -> None:
-    vcf_file = await vcf_service.upload(project_id, "../../etc/calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "../../etc/calls.vcf", io.BytesIO(sample_vcf()))
 
     assert vcf_file.s3_key == f"projects/{project_id}/vcf/{vcf_file.vcf_file_id}.vcf"
 
 
 async def test_upload_gzip(vcf_service: VcfFileService, project_id: UUID) -> None:
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf.gz", gzip.compress(sample_vcf()))
+    vcf_file = await vcf_service.upload(
+        project_id, "calls.vcf.gz", io.BytesIO(gzip.compress(sample_vcf()))
+    )
 
     assert vcf_file.variant_count == 3
     assert vcf_file.s3_key.endswith(".vcf.gz")
@@ -49,7 +53,7 @@ async def test_upload_logs_ids_and_counts(
     vcf_service: VcfFileService, project_id: UUID, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO):
-        vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+        vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     assert f"vcf_file_id={vcf_file.vcf_file_id}" in caplog.text
     assert "variants=3" in caplog.text
@@ -58,14 +62,14 @@ async def test_upload_logs_ids_and_counts(
 
 async def test_upload_unknown_project_raises(vcf_service: VcfFileService) -> None:
     with pytest.raises(ProjectNotFoundError):
-        await vcf_service.upload(uuid4(), "calls.vcf", sample_vcf())
+        await vcf_service.upload(uuid4(), "calls.vcf", io.BytesIO(sample_vcf()))
 
 
 async def test_upload_bad_extension_raises_and_warns(
     vcf_service: VcfFileService, project_id: UUID, caplog: pytest.LogCaptureFixture
 ) -> None:
     with pytest.raises(InvalidFilenameError):
-        await vcf_service.upload(project_id, "calls.csv", sample_vcf())
+        await vcf_service.upload(project_id, "calls.csv", io.BytesIO(sample_vcf()))
 
     assert any(record.levelno == logging.WARNING for record in caplog.records)
 
@@ -77,7 +81,7 @@ async def test_upload_invalid_content_stores_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with pytest.raises(InvalidFileFormatError):
-        await vcf_service.upload(project_id, "calls.vcf", b"not a vcf")
+        await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(b"not a vcf"))
 
     assert storage.objects == {}
     assert await vcf_service.list_vcf_files(project_id) == []
@@ -85,8 +89,8 @@ async def test_upload_invalid_content_stores_nothing(
 
 
 async def test_list_vcf_files(vcf_service: VcfFileService, project_id: UUID) -> None:
-    first = await vcf_service.upload(project_id, "a.vcf", sample_vcf())
-    second = await vcf_service.upload(project_id, "b.vcf", sample_vcf())
+    first = await vcf_service.upload(project_id, "a.vcf", io.BytesIO(sample_vcf()))
+    second = await vcf_service.upload(project_id, "b.vcf", io.BytesIO(sample_vcf()))
 
     assert await vcf_service.list_vcf_files(project_id) == [first, second]
 
@@ -97,7 +101,7 @@ async def test_list_unknown_project_raises(vcf_service: VcfFileService) -> None:
 
 
 async def test_get_pages_variants(vcf_service: VcfFileService, project_id: UUID) -> None:
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     _, variants = await vcf_service.get_vcf_file(project_id, vcf_file.vcf_file_id, 1, 1)
 
@@ -117,7 +121,7 @@ async def test_get_file_of_other_project_raises(
     vcf_service: VcfFileService, repository: InMemoryProjectRepository, project_id: UUID
 ) -> None:
     other = await repository.add(ProjectCreate(name="other", lead_scientist="R. Franklin"))
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     with pytest.raises(VcfFileNotFoundError):
         await vcf_service.get_vcf_file(other.project_id, vcf_file.vcf_file_id, 100, 0)
@@ -126,7 +130,7 @@ async def test_get_file_of_other_project_raises(
 async def test_delete_removes_rows_and_file(
     vcf_service: VcfFileService, storage: InMemoryFileStorage, project_id: UUID
 ) -> None:
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     await vcf_service.delete_vcf_file(project_id, vcf_file.vcf_file_id)
 
@@ -144,13 +148,13 @@ async def test_upload_parses_in_a_worker_thread(
 ) -> None:
     threads: list[int] = []
 
-    def spy(lines: list[str]) -> ParsedVcf:
+    def spy(lines: Iterable[str]) -> ParsedVcf:
         threads.append(threading.get_ident())
         return parse_vcf(lines)
 
     monkeypatch.setattr("app.services.vcf_file.parse_vcf", spy)
 
-    await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     assert threads != [threading.get_ident()]
 
@@ -161,9 +165,21 @@ async def test_delete_lost_to_concurrent_delete_raises(
     project_id: UUID,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    vcf_file = await vcf_service.upload(project_id, "calls.vcf", sample_vcf())
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
     await vcf_repository.delete(vcf_file)  # the other request commits first
     monkeypatch.setattr(vcf_repository, "get", AsyncMock(return_value=vcf_file))
 
     with pytest.raises(VcfFileNotFoundError):
         await vcf_service.delete_vcf_file(project_id, vcf_file.vcf_file_id)
+
+
+async def test_upload_inserts_variants_batch_by_batch(
+    vcf_service: VcfFileService, project_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.services.vcf_file.VARIANT_BATCH_SIZE", 2)
+
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
+
+    _, variants = await vcf_service.get_vcf_file(project_id, vcf_file.vcf_file_id, 100, 0)
+    assert vcf_file.variant_count == 3
+    assert [v.alt for v in variants] == ["G", "T", "A"]

@@ -4,10 +4,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 from uuid import UUID
 
 import boto3
+from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import Settings
@@ -34,8 +35,8 @@ def object_key(project_id: UUID, kind: str, file_id: UUID, extension: str) -> st
 class FileStorage(Protocol):
     """Object store operations the services need."""
 
-    async def put(self, key: str, data: bytes) -> None:
-        """Store an object."""
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Store the content of a binary file, read from its start."""
         ...
 
     async def delete(self, key: str) -> None:
@@ -54,15 +55,14 @@ class S3FileStorage:
         self._client = client
         self._bucket = bucket
 
-    async def put(self, key: str, data: bytes) -> None:
-        """Store an object."""
+    async def put(self, key: str, file: BinaryIO) -> None:
+        """Stream the file to S3 in parts; large files never sit in memory as a whole."""
+        file.seek(0)
         try:
-            await asyncio.to_thread(
-                self._client.put_object, Bucket=self._bucket, Key=key, Body=data
-            )
-        except (BotoCoreError, ClientError) as exc:
+            await asyncio.to_thread(self._client.upload_fileobj, file, self._bucket, key)
+        except (BotoCoreError, ClientError, S3UploadFailedError) as exc:
             raise FileStorageError(f"S3 could not store key={key}") from exc
-        logger.debug("Stored object key=%s bytes=%d", key, len(data))
+        logger.debug("Stored object key=%s", key)
 
     async def delete(self, key: str) -> None:
         """Delete an object."""
@@ -104,9 +104,10 @@ class InMemoryFileStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
 
-    async def put(self, key: str, data: bytes) -> None:
+    async def put(self, key: str, file: BinaryIO) -> None:
         """Store an object."""
-        self.objects[key] = data
+        file.seek(0)
+        self.objects[key] = file.read()
 
     async def delete(self, key: str) -> None:
         """Delete an object."""
@@ -131,9 +132,9 @@ class TransactionalFileStorage:
         self._storage = storage
         self._after_commit = after_commit
 
-    async def put(self, key: str, data: bytes) -> None:
+    async def put(self, key: str, file: BinaryIO) -> None:
         """Store an object now; remove it again if the transaction rolls back."""
-        await self._storage.put(key, data)
+        await self._storage.put(key, file)
         self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
 
     async def delete(self, key: str) -> None:

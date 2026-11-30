@@ -8,7 +8,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 
 from app.storage.files import InMemoryFileStorage
-from tests.samples import sample_clinvar, sample_vcf, vcf_text
+from tests.samples import VCF_RECORDS, sample_clinvar, sample_vcf, vcf_text
 
 pytestmark = pytest.mark.integration
 
@@ -56,3 +56,19 @@ async def test_reference_only_and_repeated_lines_are_stored(
     assert vcf.json()["variant_count"] == 2
     detail = await e2e_client.get(f"{project_url}/vcf/{vcf.json()['vcf_file_id']}")
     assert [(v["alt"], v["af"]) for v in detail.json()["variants"]] == [(None, None), (None, None)]
+
+
+async def test_invalid_line_after_a_stored_batch_leaves_no_rows(
+    e2e_client: AsyncClient,
+    project_url: str,
+    storage: InMemoryFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.vcf_file.VARIANT_BATCH_SIZE", 1)
+    data = vcf_text(*VCF_RECORDS, "chr3\t300\t.\tA\tG\tbad\t.\t.").encode()
+
+    response = await e2e_client.post(f"{project_url}/vcf/", files={"file": ("a.vcf", data)})
+
+    assert response.status_code == 422
+    assert (await e2e_client.get(f"{project_url}/vcf/")).json() == []
+    assert storage.objects == {}

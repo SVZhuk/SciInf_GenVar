@@ -1,19 +1,30 @@
 """VCF use cases: validate, parse, store the file and its variants, list, read, delete."""
 
+import asyncio
 import logging
+import os
+from typing import BinaryIO
 from uuid import UUID, uuid4
 
 from app.core.exceptions import VcfFileNotFoundError
 from app.models import VariantModel, VcfFileModel
+from app.parsers.text import iter_lines
 from app.parsers.vcf import parse_vcf
 from app.repositories.project import ProjectRepository
 from app.repositories.vcf_file import VcfFileRepository
-from app.services.project_files import parse_upload, require_file, require_project
+from app.services.project_files import (
+    in_thread_batches,
+    logged_rejection,
+    require_extension,
+    require_file,
+    require_project,
+)
 from app.storage.files import FileStorage, object_key
 
 logger = logging.getLogger(__name__)
 
 VCF_EXTENSIONS = (".vcf.gz", ".vcf")
+VARIANT_BATCH_SIZE = 5000  # variants held in memory at a time during an upload
 
 
 class VcfFileService:
@@ -31,33 +42,40 @@ class VcfFileService:
         self._storage = storage
         self._max_bytes = max_bytes
 
-    async def upload(self, project_id: UUID, filename: str, data: bytes) -> VcfFileModel:
-        """Rows are flushed before the file is written, so an S3 failure rolls the rows back.
+    async def upload(self, project_id: UUID, filename: str, file: BinaryIO) -> VcfFileModel:
+        """Stream the file: variants are inserted batch by batch as they are parsed.
 
-        If the commit fails after the write, the storage removes the object again on rollback.
+        Rows are flushed before the file is written, so an S3 failure rolls the rows back; an
+        invalid line rolls back the rows inserted before it. If the commit fails after the write,
+        the storage removes the object again on rollback.
         """
         await require_project(self._projects, project_id)
-        extension, parsed = await parse_upload(
-            project_id, filename, data, VCF_EXTENSIONS, parse_vcf, self._max_bytes
-        )
+        extension = require_extension(project_id, filename, VCF_EXTENSIONS)
         vcf_file_id = uuid4()
-        vcf_file = VcfFileModel(
-            vcf_file_id=vcf_file_id,
-            project_id=project_id,
-            filename=filename,
-            s3_key=object_key(project_id, "vcf", vcf_file_id, extension),
-            sample_count=parsed.sample_count,
-            variant_count=len(parsed.variants),
-        )
-        await self._vcf_files.add(vcf_file, parsed.variants)
-        await self._storage.put(vcf_file.s3_key, data)
+        with logged_rejection(project_id):
+            lines = iter_lines(file, extension.endswith(".gz"), self._max_bytes)
+            parsed = await asyncio.to_thread(parse_vcf, lines)
+            vcf_file = await self._vcf_files.add(
+                VcfFileModel(
+                    vcf_file_id=vcf_file_id,
+                    project_id=project_id,
+                    filename=filename,
+                    s3_key=object_key(project_id, "vcf", vcf_file_id, extension),
+                    sample_count=parsed.sample_count,
+                    variant_count=0,
+                )
+            )
+            async for batch in in_thread_batches(parsed.variants, VARIANT_BATCH_SIZE):
+                await self._vcf_files.add_variants(vcf_file_id, batch)
+                vcf_file.variant_count += len(batch)
+        await self._storage.put(vcf_file.s3_key, file)
         logger.info(
             "VCF file uploaded vcf_file_id=%s project_id=%s variants=%d samples=%d bytes=%d",
             vcf_file_id,
             project_id,
             vcf_file.variant_count,
             vcf_file.sample_count,
-            len(data),
+            file.seek(0, os.SEEK_END),
         )
         return vcf_file
 

@@ -6,7 +6,7 @@ from tests.samples import VCF_HEADER, VCF_RECORDS, vcf_text
 
 
 def parse(*records: str, header: str = VCF_HEADER) -> list[ParsedVariant]:
-    return parse_vcf(vcf_text(*records, header=header).splitlines()).variants
+    return list(parse_vcf(vcf_text(*records, header=header).splitlines()).variants)
 
 
 def test_parses_fixed_columns() -> None:

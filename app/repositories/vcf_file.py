@@ -25,8 +25,12 @@ INSERT_BATCH_SIZE = 5000
 class VcfFileRepository(ProjectFileRepository[VcfFileModel], Protocol):
     """Persistence of VCF files and their variants."""
 
-    async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
-        """Store a VCF file with its variants."""
+    async def add(self, vcf_file: VcfFileModel) -> VcfFileModel:
+        """Store a VCF file row."""
+        ...
+
+    async def add_variants(self, vcf_file_id: UUID, variants: Sequence[ParsedVariant]) -> None:
+        """Store variants of a stored VCF file; called once per batch as the file is parsed."""
         ...
 
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
@@ -39,14 +43,17 @@ class SqlAlchemyVcfFileRepository(SqlAlchemyProjectFileRepository[VcfFileModel])
 
     model = VcfFileModel
 
-    async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
-        """Store a VCF file with its variants in batches."""
+    async def add(self, vcf_file: VcfFileModel) -> VcfFileModel:
+        """Store a VCF file row."""
         await self._insert(vcf_file)
-        for batch in batched(variants, INSERT_BATCH_SIZE, strict=False):
-            rows = [{"vcf_file_id": vcf_file.vcf_file_id, **asdict(v)} for v in batch]
-            await self._session.execute(insert(VariantModel), rows)
-            logger.debug("Inserted %d variant rows vcf_file_id=%s", len(rows), vcf_file.vcf_file_id)
         return vcf_file
+
+    async def add_variants(self, vcf_file_id: UUID, variants: Sequence[ParsedVariant]) -> None:
+        """Insert in batches that stay under the driver's parameter limit."""
+        for batch in batched(variants, INSERT_BATCH_SIZE, strict=False):
+            rows = [{"vcf_file_id": vcf_file_id, **asdict(v)} for v in batch]
+            await self._session.execute(insert(VariantModel), rows)
+            logger.debug("Inserted %d variant rows vcf_file_id=%s", len(rows), vcf_file_id)
 
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
         """Return a page of the variants of a VCF file."""
@@ -68,16 +75,18 @@ class InMemoryVcfFileRepository(InMemoryProjectFileRepository[VcfFileModel]):
         self._variants: dict[UUID, list[VariantModel]] = {}
         self._variant_ids = count(1)
 
-    async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
-        """Store a VCF file with its variants."""
+    async def add(self, vcf_file: VcfFileModel) -> VcfFileModel:
+        """Store a VCF file row."""
         self._insert(vcf_file)
-        self._variants[vcf_file.vcf_file_id] = [
-            VariantModel(
-                variant_id=next(self._variant_ids), vcf_file_id=vcf_file.vcf_file_id, **asdict(v)
-            )
+        self._variants[vcf_file.vcf_file_id] = []
+        return vcf_file
+
+    async def add_variants(self, vcf_file_id: UUID, variants: Sequence[ParsedVariant]) -> None:
+        """Store variants of a stored VCF file."""
+        self._variants[vcf_file_id] += [
+            VariantModel(variant_id=next(self._variant_ids), vcf_file_id=vcf_file_id, **asdict(v))
             for v in variants
         ]
-        return vcf_file
 
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
         """Return a page of the variants of a VCF file."""

@@ -19,7 +19,7 @@ async def upload_annotation_file(
     response: Response,
 ) -> AnnotationFileRead:
     """Upload an annotation file to a project."""
-    annotation_file = await service.upload(project_id, upload.filename, upload.data)
+    annotation_file = await service.upload(project_id, upload.filename, upload.file)
     response.headers["Location"] = str(
         request.url_for(
             "get_annotation_file",
