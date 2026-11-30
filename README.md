@@ -42,7 +42,7 @@ cp .env.example .env
 docker compose up -d db s3             # s3 creates the bucket at startup
 poetry run alembic upgrade head
 poetry run uvicorn app.main:create_app --factory --reload --env-file .env
-poetry run pre-commit install
+poetry run pre-commit install --hook-type pre-commit --hook-type commit-msg
 ```
 
 ## Tests

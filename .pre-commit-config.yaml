@@ -10,3 +10,10 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: no-claude-coauthor
+        name: no Claude co-author trailer
+        language: pygrep
+        entry: '(?i)^co-authored-by:.*(claude|anthropic)'
+        stages: [commit-msg]
