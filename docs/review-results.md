@@ -24,6 +24,20 @@ can be found again.
 
 Items 1, 4 and 9 start with a design decision; the rest are straightforward code changes.
 
+## Status (2026-11-30): all items done
+
+| # | Decision or fix |
+|---|---|
+| 1 | Stored: `variants.alt` nullable (migration `make variant alt nullable`, downgrade writes `.` back), one row with `alt` and `af` null |
+| 2 | Streamed: Starlette's spooled file is read in chunks by `iter_lines`, `parse_vcf` is lazy, variants are inserted in batches from a worker thread, S3 gets `upload_fileobj`. Memory use was not measured |
+| 3 | `TransactionalFileStorage.put` queues a delete on rollback; `get_session` runs it when the handler or the COMMIT raises; integration test with a deferred constraint |
+| 4 | Option B: allowed on purpose, stated in the README and the `upload` docstring, pinned by API tests |
+| 5 | `X-Request-ID` in a `ContextVar`, `RequestIdFilter`, `%(request_id)s` in `LOG_FORMAT`, response header |
+| 6 | `limit` (1 to 1000) and `offset` on both list routes |
+| 7 | `duration_ms` on both, `invalid` and `bytes` on annotation uploads. The filename stays out of the log: an existing test and the project logging rule forbid it (users name files after patients) |
+| 8 | `PayloadTooLargeError` in `STATUS_BY_ERROR`; the middleware uses `error_response` |
+| 9 | Allowed: the duplicate check is removed, repeated variants are stored |
+
 ## 1. Store reference-only VCF lines (C1.08, blocker)
 
 - Where: `_parse_record` in `app/parsers/vcf.py` (the skip is `if alt == MISSING:`, line 83).
