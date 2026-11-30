@@ -58,7 +58,7 @@ async def test_vcf_delete_removes_file_and_variants(
 
     await vcf_repository.delete(vcf_file)
 
-    assert await vcf_repository.list_for_project(vcf_file.project_id) == []
+    assert await vcf_repository.list_for_project(vcf_file.project_id, 100, 0) == []
     assert await vcf_repository.list_variants(vcf_file.vcf_file_id, 10, 0) == []
 
 
@@ -81,7 +81,7 @@ async def test_annotation_delete(annotation_repository: InMemoryAnnotationFileRe
 
     await annotation_repository.delete(annotation_file)
 
-    assert await annotation_repository.list_for_project(annotation_file.project_id) == []
+    assert await annotation_repository.list_for_project(annotation_file.project_id, 100, 0) == []
 
 
 async def test_delete_twice_reports_missing_row(

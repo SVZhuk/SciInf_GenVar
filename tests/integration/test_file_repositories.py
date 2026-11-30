@@ -100,7 +100,7 @@ async def test_list_for_project(vcf_files: SqlAlchemyVcfFileRepository, project_
     vcf_file = await vcf_files.add(new_vcf_file(project_id))
     await vcf_files.add_variants(vcf_file.vcf_file_id, [])
 
-    assert await vcf_files.list_for_project(project_id) == [vcf_file]
+    assert await vcf_files.list_for_project(project_id, 100, 0) == [vcf_file]
 
 
 async def test_delete_cascades_to_variants(
@@ -142,8 +142,8 @@ async def test_deleting_project_cascades_to_files(
     await projects.delete(project)
 
     session.expunge_all()
-    assert await vcf_files.list_for_project(project_id) == []
-    assert await annotation_files.list_for_project(project_id) == []
+    assert await vcf_files.list_for_project(project_id, 100, 0) == []
+    assert await annotation_files.list_for_project(project_id, 100, 0) == []
     assert await count_variants(session) == 0
 
 
@@ -154,7 +154,7 @@ async def test_annotation_add_get_list_delete(
     assert await annotation_files.get(project_id, annotation_file.annotation_file_id) is (
         annotation_file
     )
-    assert await annotation_files.list_for_project(project_id) == [annotation_file]
+    assert await annotation_files.list_for_project(project_id, 100, 0) == [annotation_file]
 
     await annotation_files.delete(annotation_file)
 

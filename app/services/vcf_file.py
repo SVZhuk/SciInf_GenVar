@@ -79,10 +79,10 @@ class VcfFileService:
         )
         return vcf_file
 
-    async def list_vcf_files(self, project_id: UUID) -> list[VcfFileModel]:
-        """List the VCF files of a project."""
+    async def list_vcf_files(self, project_id: UUID, limit: int, offset: int) -> list[VcfFileModel]:
+        """List a page of the VCF files of a project."""
         await require_project(self._projects, project_id)
-        return await self._vcf_files.list_for_project(project_id)
+        return await self._vcf_files.list_for_project(project_id, limit, offset)
 
     async def get_vcf_file(
         self, project_id: UUID, vcf_file_id: UUID, limit: int, offset: int

@@ -84,7 +84,7 @@ async def test_upload_invalid_content_stores_nothing(
         await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(b"not a vcf"))
 
     assert storage.objects == {}
-    assert await vcf_service.list_vcf_files(project_id) == []
+    assert await vcf_service.list_vcf_files(project_id, 100, 0) == []
     assert "line=1" in caplog.text
 
 
@@ -92,12 +92,12 @@ async def test_list_vcf_files(vcf_service: VcfFileService, project_id: UUID) -> 
     first = await vcf_service.upload(project_id, "a.vcf", io.BytesIO(sample_vcf()))
     second = await vcf_service.upload(project_id, "b.vcf", io.BytesIO(sample_vcf()))
 
-    assert await vcf_service.list_vcf_files(project_id) == [first, second]
+    assert await vcf_service.list_vcf_files(project_id, 100, 0) == [first, second]
 
 
 async def test_list_unknown_project_raises(vcf_service: VcfFileService) -> None:
     with pytest.raises(ProjectNotFoundError):
-        await vcf_service.list_vcf_files(uuid4())
+        await vcf_service.list_vcf_files(uuid4(), 100, 0)
 
 
 async def test_get_pages_variants(vcf_service: VcfFileService, project_id: UUID) -> None:
@@ -134,7 +134,7 @@ async def test_delete_removes_rows_and_file(
 
     await vcf_service.delete_vcf_file(project_id, vcf_file.vcf_file_id)
 
-    assert await vcf_service.list_vcf_files(project_id) == []
+    assert await vcf_service.list_vcf_files(project_id, 100, 0) == []
     assert storage.objects == {}
 
 

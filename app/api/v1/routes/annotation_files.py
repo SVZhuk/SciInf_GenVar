@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import AnnotationFileServiceDep, UploadDep
+from app.api.v1.pagination import DEFAULT_PAGE_SIZE, Limit, Offset
 from app.schemas.annotation_file import AnnotationFileRead
 
 router = APIRouter(prefix="/projects/{project_id}/annotation", tags=["annotation files"])
@@ -32,10 +33,13 @@ async def upload_annotation_file(
 
 @router.get("/")
 async def list_annotation_files(
-    project_id: UUID, service: AnnotationFileServiceDep
+    project_id: UUID,
+    service: AnnotationFileServiceDep,
+    limit: Limit = DEFAULT_PAGE_SIZE,
+    offset: Offset = 0,
 ) -> list[AnnotationFileRead]:
-    """List the annotation files of a project."""
-    annotation_files = await service.list_annotation_files(project_id)
+    """List a page of the annotation files of a project, oldest first."""
+    annotation_files = await service.list_annotation_files(project_id, limit, offset)
     return [AnnotationFileRead.model_validate(item) for item in annotation_files]
 
 

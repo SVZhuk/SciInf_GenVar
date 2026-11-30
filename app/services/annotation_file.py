@@ -72,10 +72,12 @@ class AnnotationFileService:
         )
         return annotation_file
 
-    async def list_annotation_files(self, project_id: UUID) -> list[AnnotationFileModel]:
-        """List the annotation files of a project."""
+    async def list_annotation_files(
+        self, project_id: UUID, limit: int, offset: int
+    ) -> list[AnnotationFileModel]:
+        """List a page of the annotation files of a project."""
         await require_project(self._projects, project_id)
-        return await self._annotation_files.list_for_project(project_id)
+        return await self._annotation_files.list_for_project(project_id, limit, offset)
 
     async def get_annotation_file(
         self, project_id: UUID, annotation_file_id: UUID

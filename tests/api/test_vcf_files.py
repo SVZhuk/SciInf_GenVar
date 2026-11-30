@@ -1,6 +1,7 @@
 import gzip
 from uuid import uuid4
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_vcf_file_service
@@ -183,3 +184,22 @@ async def test_announced_oversized_body_is_rejected_before_parsing(settings: Set
         response = await client.post(vcf_url(str(uuid4())), files={"file": ("a.vcf", body)})
 
     assert response.status_code == 413
+
+
+async def test_list_pages_files(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    await upload(client, vcf_url(project_id), "a.vcf", sample_vcf())
+    second = await upload(client, vcf_url(project_id), "b.vcf", sample_vcf())
+
+    response = await client.get(vcf_url(project_id), params={"limit": 1, "offset": 1})
+
+    assert response.json() == [second]
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 1001}, {"offset": -1}])
+async def test_list_invalid_page_returns_422(client: AsyncClient, params: dict[str, int]) -> None:
+    project_id = await create_project(client)
+
+    response = await client.get(vcf_url(project_id), params=params)
+
+    assert response.status_code == 422

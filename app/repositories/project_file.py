@@ -22,8 +22,8 @@ def _is_missing_project(exc: IntegrityError) -> bool:
 class ProjectFileRepository[M: ProjectFileMixin](Protocol):
     """Persistence of files that belong to a project."""
 
-    async def list_for_project(self, project_id: UUID) -> list[M]:
-        """Return the files of a project."""
+    async def list_for_project(self, project_id: UUID, limit: int, offset: int) -> list[M]:
+        """Return a page of the files of a project, oldest first."""
         ...
 
     async def get(self, project_id: UUID, file_id: UUID) -> M | None:
@@ -43,12 +43,14 @@ class SqlAlchemyProjectFileRepository[M: ProjectFileMixin]:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_for_project(self, project_id: UUID) -> list[M]:
-        """Return the files of a project."""
+    async def list_for_project(self, project_id: UUID, limit: int, offset: int) -> list[M]:
+        """Return a page of the files of a project, oldest first."""
         result = await self._session.scalars(
             select(self.model)
             .where(self.model.project_id == project_id)
             .order_by(self.model.uploaded_at, self.model.file_id)
+            .limit(limit)
+            .offset(offset)
         )
         return list(result)
 
@@ -86,9 +88,9 @@ class InMemoryProjectFileRepository[M: ProjectFileMixin]:
     def __init__(self) -> None:
         self._files: dict[UUID, dict[UUID, M]] = {}
 
-    async def list_for_project(self, project_id: UUID) -> list[M]:
-        """Return the files of a project."""
-        return list(self._files.get(project_id, {}).values())
+    async def list_for_project(self, project_id: UUID, limit: int, offset: int) -> list[M]:
+        """Return a page of the files of a project, in upload order."""
+        return list(self._files.get(project_id, {}).values())[offset : offset + limit]
 
     async def get(self, project_id: UUID, file_id: UUID) -> M | None:
         """Return a file of a project, or None if it does not exist."""

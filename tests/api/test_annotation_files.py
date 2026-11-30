@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_annotation_file_service
@@ -147,3 +148,22 @@ async def test_delete_in_unknown_project_returns_404(client: AsyncClient) -> Non
     response = await client.delete(f"{annotation_url(str(uuid4()))}{uuid4()}")
 
     assert response.status_code == 404
+
+
+async def test_list_pages_files(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    await upload(client, annotation_url(project_id), "a.txt", sample_clinvar())
+    second = await upload(client, annotation_url(project_id), "b.txt", sample_clinvar())
+
+    response = await client.get(annotation_url(project_id), params={"limit": 1, "offset": 1})
+
+    assert response.json() == [second]
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 1001}, {"offset": -1}])
+async def test_list_invalid_page_returns_422(client: AsyncClient, params: dict[str, int]) -> None:
+    project_id = await create_project(client)
+
+    response = await client.get(annotation_url(project_id), params=params)
+
+    assert response.status_code == 422

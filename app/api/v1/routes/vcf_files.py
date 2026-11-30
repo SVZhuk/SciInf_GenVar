@@ -1,11 +1,11 @@
 """/projects/{project_id}/vcf resource: thin async handlers, HTTP concerns only."""
 
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import UploadDep, VcfFileServiceDep
+from app.api.v1.pagination import DEFAULT_PAGE_SIZE, Limit, Offset
 from app.schemas.vcf_file import VariantRead, VcfFileDetail, VcfFileRead
 
 router = APIRouter(prefix="/projects/{project_id}/vcf", tags=["vcf files"])
@@ -28,9 +28,15 @@ async def upload_vcf_file(
 
 
 @router.get("/")
-async def list_vcf_files(project_id: UUID, service: VcfFileServiceDep) -> list[VcfFileRead]:
-    """List the VCF files of a project."""
-    return [VcfFileRead.model_validate(item) for item in await service.list_vcf_files(project_id)]
+async def list_vcf_files(
+    project_id: UUID,
+    service: VcfFileServiceDep,
+    limit: Limit = DEFAULT_PAGE_SIZE,
+    offset: Offset = 0,
+) -> list[VcfFileRead]:
+    """List a page of the VCF files of a project, oldest first."""
+    vcf_files = await service.list_vcf_files(project_id, limit, offset)
+    return [VcfFileRead.model_validate(item) for item in vcf_files]
 
 
 @router.get("/{vcf_id}")
@@ -38,10 +44,10 @@ async def get_vcf_file(
     project_id: UUID,
     vcf_id: UUID,
     service: VcfFileServiceDep,
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Limit = DEFAULT_PAGE_SIZE,
+    offset: Offset = 0,
 ) -> VcfFileDetail:
-    """Return a VCF file with its variants."""
+    """Return a VCF file with a page of its variants."""
     vcf_file, variants = await service.get_vcf_file(project_id, vcf_id, limit, offset)
     return VcfFileDetail(
         **VcfFileRead.model_validate(vcf_file).model_dump(),

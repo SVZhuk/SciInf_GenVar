@@ -88,12 +88,12 @@ async def test_list_annotation_files(
         project_id, "clinvar.txt", io.BytesIO(sample_clinvar())
     )
 
-    assert await annotation_service.list_annotation_files(project_id) == [annotation_file]
+    assert await annotation_service.list_annotation_files(project_id, 100, 0) == [annotation_file]
 
 
 async def test_list_unknown_project_raises(annotation_service: AnnotationFileService) -> None:
     with pytest.raises(ProjectNotFoundError):
-        await annotation_service.list_annotation_files(uuid4())
+        await annotation_service.list_annotation_files(uuid4(), 100, 0)
 
 
 async def test_delete_removes_row_and_file(
@@ -105,7 +105,7 @@ async def test_delete_removes_row_and_file(
 
     await annotation_service.delete_annotation_file(project_id, annotation_file.annotation_file_id)
 
-    assert await annotation_service.list_annotation_files(project_id) == []
+    assert await annotation_service.list_annotation_files(project_id, 100, 0) == []
     assert storage.objects == {}
 
 
