@@ -22,6 +22,8 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
   line coverage >= 80% gates `/check`; FIRST principles, one behaviour per test.
 - Reuse existing patterns; ask before adding abstractions, dependencies or changing API shapes.
 - Never weaken or delete a test to make it pass.
+- Public modules, classes, functions, methods in `app/`: Google-style docstring with a one-line summary;
+  add `Args:`/`Returns:`/`Raises:` only when not obvious. Enforced by ruff `D`.
 - No double-backtick notation in comments or code. Minimal comments.
 - No em dash (U+2014) or en dash (U+2013) in code, comments, docstrings or docs; `/check` fails on them.
 - Dependency management: Poetry (`pyproject.toml` + `poetry.lock`, in-project `.venv`). Always invoke

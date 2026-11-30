@@ -39,10 +39,18 @@ target-version = "py315"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ANN", "PT", "T20", "BLE"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ANN", "PT", "T20", "BLE", "D"]
+ignore = ["D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"scripts/*" = ["T20"]
+"scripts/*" = ["T20", "D"]
+"tests/*" = ["D"]
+"alembic/*" = ["D"]
+".claude/*" = ["D"]
+"**/__init__.py" = ["D104"]
 
 [tool.mypy]
 python_version = "3.15"

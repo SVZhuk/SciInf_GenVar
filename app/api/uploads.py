@@ -13,11 +13,14 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024  # boundaries and part headers around the f
 
 @dataclass(frozen=True, slots=True)
 class Upload:
+    """An uploaded file read into memory."""
+
     filename: str
     data: bytes
 
 
 def too_large_detail(max_bytes: int) -> str:
+    """Return the error detail for an oversized upload."""
     return f"File is larger than {max_bytes} bytes"
 
 

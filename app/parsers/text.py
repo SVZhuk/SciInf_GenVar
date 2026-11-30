@@ -19,6 +19,7 @@ def file_extension(filename: str, allowed: tuple[str, ...]) -> str:
 
 
 def decode_lines(data: bytes, gzipped: bool, max_bytes: int) -> list[str]:
+    """Decode file bytes into lines, gunzipping first when needed."""
     if gzipped:
         data = _gunzip(data, max_bytes)
     if b"\x00" in data:

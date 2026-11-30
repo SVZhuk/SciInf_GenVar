@@ -1,3 +1,5 @@
+"""Table model for projects."""
+
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -8,6 +10,8 @@ from app.db.base import Base
 
 
 class ProjectModel(Base):
+    """A project that owns uploaded files."""
+
     __tablename__ = "projects"
 
     project_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

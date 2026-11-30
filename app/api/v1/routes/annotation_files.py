@@ -18,6 +18,7 @@ async def upload_annotation_file(
     request: Request,
     response: Response,
 ) -> AnnotationFileRead:
+    """Upload an annotation file to a project."""
     annotation_file = await service.upload(project_id, upload.filename, upload.data)
     response.headers["Location"] = str(
         request.url_for(
@@ -33,6 +34,7 @@ async def upload_annotation_file(
 async def list_annotation_files(
     project_id: UUID, service: AnnotationFileServiceDep
 ) -> list[AnnotationFileRead]:
+    """List the annotation files of a project."""
     annotation_files = await service.list_annotation_files(project_id)
     return [AnnotationFileRead.model_validate(item) for item in annotation_files]
 
@@ -41,6 +43,7 @@ async def list_annotation_files(
 async def get_annotation_file(
     project_id: UUID, annotation_id: UUID, service: AnnotationFileServiceDep
 ) -> AnnotationFileRead:
+    """Return one annotation file."""
     annotation_file = await service.get_annotation_file(project_id, annotation_id)
     return AnnotationFileRead.model_validate(annotation_file)
 
@@ -49,4 +52,5 @@ async def get_annotation_file(
 async def delete_annotation_file(
     project_id: UUID, annotation_id: UUID, service: AnnotationFileServiceDep
 ) -> None:
+    """Delete an annotation file."""
     await service.delete_annotation_file(project_id, annotation_id)

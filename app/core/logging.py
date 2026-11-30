@@ -13,6 +13,7 @@ logger = logging.getLogger("app.request")
 
 
 def configure_logging(level: str) -> None:
+    """Configure console logging at the given level."""
     logging.config.dictConfig(
         {
             "version": 1,

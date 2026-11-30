@@ -12,9 +12,11 @@ class AfterCommit:
         self._actions: list[Action] = []
 
     def add(self, action: Action) -> None:
+        """Queue an action to run after the commit."""
         self._actions.append(action)
 
     async def run(self) -> None:
+        """Run the queued actions in order, then clear them."""
         for action in self._actions:
             await action()
         self._actions.clear()

@@ -20,18 +20,31 @@ def _is_missing_project(exc: IntegrityError) -> bool:
 
 
 class ProjectFileRepository[M: ProjectFileMixin](Protocol):
-    async def list_for_project(self, project_id: UUID) -> list[M]: ...
-    async def get(self, project_id: UUID, file_id: UUID) -> M | None: ...
-    async def delete(self, item: M) -> bool: ...
+    """Persistence of files that belong to a project."""
+
+    async def list_for_project(self, project_id: UUID) -> list[M]:
+        """Return the files of a project."""
+        ...
+
+    async def get(self, project_id: UUID, file_id: UUID) -> M | None:
+        """Return a file of a project, or None if it does not exist."""
+        ...
+
+    async def delete(self, item: M) -> bool:
+        """Delete a file and report whether it existed."""
+        ...
 
 
 class SqlAlchemyProjectFileRepository[M: ProjectFileMixin]:
+    """File repository backed by the database."""
+
     model: type[M]
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def list_for_project(self, project_id: UUID) -> list[M]:
+        """Return the files of a project."""
         result = await self._session.scalars(
             select(self.model)
             .where(self.model.project_id == project_id)
@@ -40,6 +53,7 @@ class SqlAlchemyProjectFileRepository[M: ProjectFileMixin]:
         return list(result)
 
     async def get(self, project_id: UUID, file_id: UUID) -> M | None:
+        """Return a file of a project, or None if it does not exist."""
         return await self._session.scalar(
             select(self.model).where(
                 self.model.file_id == file_id, self.model.project_id == project_id
@@ -73,12 +87,15 @@ class InMemoryProjectFileRepository[M: ProjectFileMixin]:
         self._files: dict[UUID, dict[UUID, M]] = {}
 
     async def list_for_project(self, project_id: UUID) -> list[M]:
+        """Return the files of a project."""
         return list(self._files.get(project_id, {}).values())
 
     async def get(self, project_id: UUID, file_id: UUID) -> M | None:
+        """Return a file of a project, or None if it does not exist."""
         return self._files.get(project_id, {}).get(file_id)
 
     async def delete(self, item: M) -> bool:
+        """Delete a file and report whether it existed."""
         return self._files.get(item.project_id, {}).pop(item.file_id, None) is not None
 
     def _insert(self, item: M) -> None:

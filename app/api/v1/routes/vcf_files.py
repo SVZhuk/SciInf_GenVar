@@ -19,6 +19,7 @@ async def upload_vcf_file(
     request: Request,
     response: Response,
 ) -> VcfFileRead:
+    """Upload and parse a VCF file."""
     vcf_file = await service.upload(project_id, upload.filename, upload.data)
     response.headers["Location"] = str(
         request.url_for("get_vcf_file", project_id=project_id, vcf_id=vcf_file.vcf_file_id)
@@ -28,6 +29,7 @@ async def upload_vcf_file(
 
 @router.get("/")
 async def list_vcf_files(project_id: UUID, service: VcfFileServiceDep) -> list[VcfFileRead]:
+    """List the VCF files of a project."""
     return [VcfFileRead.model_validate(item) for item in await service.list_vcf_files(project_id)]
 
 
@@ -39,6 +41,7 @@ async def get_vcf_file(
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> VcfFileDetail:
+    """Return a VCF file with its variants."""
     vcf_file, variants = await service.get_vcf_file(project_id, vcf_id, limit, offset)
     return VcfFileDetail(
         **VcfFileRead.model_validate(vcf_file).model_dump(),
@@ -48,4 +51,5 @@ async def get_vcf_file(
 
 @router.delete("/{vcf_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_vcf_file(project_id: UUID, vcf_id: UUID, service: VcfFileServiceDep) -> None:
+    """Delete a VCF file."""
     await service.delete_vcf_file(project_id, vcf_id)

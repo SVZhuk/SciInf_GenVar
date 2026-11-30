@@ -1,3 +1,5 @@
+"""Application factory and startup wiring."""
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -14,6 +16,7 @@ from app.storage.files import build_file_storage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    """Run startup and shutdown of the application."""
     settings: Settings = app.state.settings
     configure_logging(settings.log_level)
     app.state.file_storage = build_file_storage(settings)
@@ -22,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application."""
     app = FastAPI(title="Genomic Variant Analysis API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings or get_settings()
     app.middleware("http")(reject_oversized_requests)

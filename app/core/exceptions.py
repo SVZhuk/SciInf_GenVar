@@ -8,6 +8,8 @@ class DomainError(Exception):
 
 
 class NotFoundError(DomainError):
+    """A requested item does not exist."""
+
     kind = "Item"
 
     def __init__(self, item_id: UUID) -> None:
@@ -16,31 +18,45 @@ class NotFoundError(DomainError):
 
 
 class ConflictError(DomainError):
+    """The request conflicts with existing data."""
+
     pass
 
 
 class InvalidInputError(DomainError):
+    """The request input is invalid."""
+
     pass
 
 
 class ProjectNotFoundError(NotFoundError):
+    """The project does not exist."""
+
     kind = "Project"
 
 
 class VcfFileNotFoundError(NotFoundError):
+    """The VCF file does not exist."""
+
     kind = "VCF file"
 
 
 class AnnotationFileNotFoundError(NotFoundError):
+    """The annotation file does not exist."""
+
     kind = "Annotation file"
 
 
 class ProjectNameConflictError(ConflictError):
+    """The project name is already taken."""
+
     def __init__(self, name: str) -> None:
         super().__init__(f"Project name {name!r} already exists")
 
 
 class InvalidFilenameError(InvalidInputError):
+    """The filename has a wrong extension or is too long."""
+
     def __init__(self, allowed: tuple[str, ...], max_length: int) -> None:
         super().__init__(
             f"Filename must end with one of {', '.join(allowed)} "

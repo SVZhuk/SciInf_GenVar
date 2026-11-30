@@ -17,6 +17,8 @@ ANNOTATION_EXTENSIONS = (".txt.gz", ".tsv.gz", ".txt", ".tsv")
 
 
 class AnnotationFileService:
+    """Business rules for annotation files."""
+
     def __init__(
         self,
         projects: ProjectRepository,
@@ -62,12 +64,14 @@ class AnnotationFileService:
         return annotation_file
 
     async def list_annotation_files(self, project_id: UUID) -> list[AnnotationFileModel]:
+        """List the annotation files of a project."""
         await require_project(self._projects, project_id)
         return await self._annotation_files.list_for_project(project_id)
 
     async def get_annotation_file(
         self, project_id: UUID, annotation_file_id: UUID
     ) -> AnnotationFileModel:
+        """Return one annotation file of a project."""
         return await require_file(
             self._projects,
             self._annotation_files,
@@ -77,6 +81,7 @@ class AnnotationFileService:
         )
 
     async def delete_annotation_file(self, project_id: UUID, annotation_file_id: UUID) -> None:
+        """Delete an annotation file of a project."""
         annotation_file = await require_file(
             self._projects,
             self._annotation_files,

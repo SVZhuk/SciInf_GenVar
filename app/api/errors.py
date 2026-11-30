@@ -20,6 +20,7 @@ STATUS_BY_ERROR: dict[type[Exception], int] = {
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    """Register the handlers that map domain errors to HTTP responses."""
     for error, status_code in STATUS_BY_ERROR.items():
         app.add_exception_handler(error, _respond_with(status_code))
     app.add_exception_handler(Exception, _unexpected_error)

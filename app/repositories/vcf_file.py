@@ -23,12 +23,15 @@ INSERT_BATCH_SIZE = 5000
 
 
 class VcfFileRepository(ProjectFileRepository[VcfFileModel], Protocol):
-    async def add(
-        self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]
-    ) -> VcfFileModel: ...
-    async def list_variants(
-        self, vcf_file_id: UUID, limit: int, offset: int
-    ) -> list[VariantModel]: ...
+    """Persistence of VCF files and their variants."""
+
+    async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
+        """Store a VCF file with its variants."""
+        ...
+
+    async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
+        """Return a page of the variants of a VCF file."""
+        ...
 
 
 class SqlAlchemyVcfFileRepository(SqlAlchemyProjectFileRepository[VcfFileModel]):
@@ -37,6 +40,7 @@ class SqlAlchemyVcfFileRepository(SqlAlchemyProjectFileRepository[VcfFileModel])
     model = VcfFileModel
 
     async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
+        """Store a VCF file with its variants in batches."""
         await self._insert(vcf_file)
         for batch in batched(variants, INSERT_BATCH_SIZE, strict=False):
             rows = [{"vcf_file_id": vcf_file.vcf_file_id, **asdict(v)} for v in batch]
@@ -45,6 +49,7 @@ class SqlAlchemyVcfFileRepository(SqlAlchemyProjectFileRepository[VcfFileModel])
         return vcf_file
 
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
+        """Return a page of the variants of a VCF file."""
         result = await self._session.scalars(
             select(VariantModel)
             .where(VariantModel.vcf_file_id == vcf_file_id)
@@ -64,6 +69,7 @@ class InMemoryVcfFileRepository(InMemoryProjectFileRepository[VcfFileModel]):
         self._variant_ids = count(1)
 
     async def add(self, vcf_file: VcfFileModel, variants: Sequence[ParsedVariant]) -> VcfFileModel:
+        """Store a VCF file with its variants."""
         self._insert(vcf_file)
         self._variants[vcf_file.vcf_file_id] = [
             VariantModel(
@@ -74,8 +80,10 @@ class InMemoryVcfFileRepository(InMemoryProjectFileRepository[VcfFileModel]):
         return vcf_file
 
     async def list_variants(self, vcf_file_id: UUID, limit: int, offset: int) -> list[VariantModel]:
+        """Return a page of the variants of a VCF file."""
         return self._variants.get(vcf_file_id, [])[offset : offset + limit]
 
     async def delete(self, item: VcfFileModel) -> bool:
+        """Delete a VCF file and report whether it existed."""
         self._variants.pop(item.vcf_file_id, None)
         return await super().delete(item)

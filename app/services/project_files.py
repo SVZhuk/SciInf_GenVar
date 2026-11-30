@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 async def require_project(projects: ProjectRepository, project_id: UUID) -> ProjectModel:
+    """Return the project or raise if it does not exist."""
     project = await projects.get(project_id)
     if project is None:
         logger.warning("Project not found project_id=%s", project_id)
@@ -35,6 +36,7 @@ async def require_file[M: ProjectFileMixin](
     file_id: UUID,
     not_found: type[NotFoundError],
 ) -> M:
+    """Return the file of a project or raise if it does not exist."""
     await require_project(projects, project_id)
     item = await files.get(project_id, file_id)
     if item is None:

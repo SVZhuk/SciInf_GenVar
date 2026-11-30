@@ -28,17 +28,33 @@ def _is_name_conflict(exc: IntegrityError) -> bool:
 
 
 class ProjectRepository(Protocol):
-    async def add(self, data: ProjectCreate) -> ProjectModel: ...
-    async def list_all(self) -> list[ProjectModel]: ...
-    async def get(self, project_id: UUID) -> ProjectModel | None: ...
-    async def delete(self, project: ProjectModel) -> bool: ...
+    """Persistence of projects."""
+
+    async def add(self, data: ProjectCreate) -> ProjectModel:
+        """Store a new project."""
+        ...
+
+    async def list_all(self) -> list[ProjectModel]:
+        """Return all projects."""
+        ...
+
+    async def get(self, project_id: UUID) -> ProjectModel | None:
+        """Return a project, or None if it does not exist."""
+        ...
+
+    async def delete(self, project: ProjectModel) -> bool:
+        """Delete a project and report whether it existed."""
+        ...
 
 
 class SqlAlchemyProjectRepository:
+    """Project repository backed by the database."""
+
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def add(self, data: ProjectCreate) -> ProjectModel:
+        """Store a new project."""
         project = ProjectModel(**data.model_dump())
         self._session.add(project)
         try:
@@ -51,6 +67,7 @@ class SqlAlchemyProjectRepository:
         return project
 
     async def list_all(self) -> list[ProjectModel]:
+        """Return all projects."""
         result = await self._session.scalars(
             select(ProjectModel).order_by(ProjectModel.created_at, ProjectModel.project_id)
         )
@@ -59,6 +76,7 @@ class SqlAlchemyProjectRepository:
         return projects
 
     async def get(self, project_id: UUID) -> ProjectModel | None:
+        """Return a project, or None if it does not exist."""
         return await self._session.get(ProjectModel, project_id)
 
     async def delete(self, project: ProjectModel) -> bool:
@@ -82,6 +100,7 @@ class InMemoryProjectRepository:
         self._names: set[str] = set()
 
     async def add(self, data: ProjectCreate) -> ProjectModel:
+        """Store a new project."""
         if data.name in self._names:
             raise ProjectNameConflictError(data.name)
         project = ProjectModel(
@@ -92,12 +111,15 @@ class InMemoryProjectRepository:
         return project
 
     async def list_all(self) -> list[ProjectModel]:
+        """Return all projects."""
         return list(self._projects.values())
 
     async def get(self, project_id: UUID) -> ProjectModel | None:
+        """Return a project, or None if it does not exist."""
         return self._projects.get(project_id)
 
     async def delete(self, project: ProjectModel) -> bool:
+        """Delete a project and report whether it existed."""
         if self._projects.pop(project.project_id, None) is None:
             return False
         self._names.discard(project.name)

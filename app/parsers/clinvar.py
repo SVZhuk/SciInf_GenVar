@@ -29,18 +29,23 @@ UNKNOWN_VALUES = frozenset({"", "na", "-"})
 
 
 class ClinVarFormat(StrEnum):
+    """Layout of a ClinVar annotation file."""
+
     FULL = "full"
     SIMPLIFIED = "simplified"
 
 
 @dataclass(frozen=True, slots=True)
 class ClinVarSummary:
+    """Counts extracted from a ClinVar file."""
+
     column_format: ClinVarFormat
     entry_count: int
     invalid_count: int
 
 
 def parse_clinvar(lines: list[str]) -> ClinVarSummary:
+    """Parse the lines of a ClinVar file."""
     if not lines:
         raise InvalidFileFormatError("file is empty")
     header = lines[0].removeprefix("#").split("\t")

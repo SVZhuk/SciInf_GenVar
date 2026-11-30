@@ -17,6 +17,8 @@ VCF_EXTENSIONS = (".vcf.gz", ".vcf")
 
 
 class VcfFileService:
+    """Business rules for VCF files."""
+
     def __init__(
         self,
         projects: ProjectRepository,
@@ -61,12 +63,14 @@ class VcfFileService:
         return vcf_file
 
     async def list_vcf_files(self, project_id: UUID) -> list[VcfFileModel]:
+        """List the VCF files of a project."""
         await require_project(self._projects, project_id)
         return await self._vcf_files.list_for_project(project_id)
 
     async def get_vcf_file(
         self, project_id: UUID, vcf_file_id: UUID, limit: int, offset: int
     ) -> tuple[VcfFileModel, list[VariantModel]]:
+        """Return one VCF file of a project."""
         vcf_file = await require_file(
             self._projects, self._vcf_files, project_id, vcf_file_id, VcfFileNotFoundError
         )
@@ -74,6 +78,7 @@ class VcfFileService:
         return vcf_file, variants
 
     async def delete_vcf_file(self, project_id: UUID, vcf_file_id: UUID) -> None:
+        """Delete a VCF file of a project."""
         vcf_file = await require_file(
             self._projects, self._vcf_files, project_id, vcf_file_id, VcfFileNotFoundError
         )

@@ -1,3 +1,5 @@
+"""Table models for VCF files and their variants."""
+
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -10,6 +12,8 @@ from app.models.project_file import ProjectFileMixin
 
 
 class VcfFileModel(ProjectFileMixin, Base):
+    """An uploaded VCF file."""
+
     __tablename__ = "vcf_files"
 
     vcf_file_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -19,6 +23,8 @@ class VcfFileModel(ProjectFileMixin, Base):
 
 
 class VariantModel(Base):
+    """One variant row of a VCF file."""
+
     __tablename__ = "variants"
     # No unique (vcf_file_id, chrom, pos, ref, alt): a B-tree entry is limited to about 2.7 KB
     # and long indel alleles exceed it. The parser rejects duplicates instead.

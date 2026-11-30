@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def project_prefix(project_id: UUID) -> str:
+    """Return the key prefix shared by every file of a project."""
     return f"projects/{project_id}/"
 
 
@@ -31,9 +32,19 @@ def object_key(project_id: UUID, kind: str, file_id: UUID, extension: str) -> st
 
 
 class FileStorage(Protocol):
-    async def put(self, key: str, data: bytes) -> None: ...
-    async def delete(self, key: str) -> None: ...
-    async def delete_prefix(self, prefix: str) -> None: ...
+    """Object store operations the services need."""
+
+    async def put(self, key: str, data: bytes) -> None:
+        """Store an object."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """Delete an object."""
+        ...
+
+    async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
+        ...
 
 
 class S3FileStorage:
@@ -44,6 +55,7 @@ class S3FileStorage:
         self._bucket = bucket
 
     async def put(self, key: str, data: bytes) -> None:
+        """Store an object."""
         try:
             await asyncio.to_thread(
                 self._client.put_object, Bucket=self._bucket, Key=key, Body=data
@@ -53,6 +65,7 @@ class S3FileStorage:
         logger.debug("Stored object key=%s bytes=%d", key, len(data))
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         try:
             await asyncio.to_thread(self._client.delete_object, Bucket=self._bucket, Key=key)
         except (BotoCoreError, ClientError) as exc:
@@ -60,6 +73,7 @@ class S3FileStorage:
         logger.debug("Deleted object key=%s", key)
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         try:
             count = await asyncio.to_thread(self._delete_prefix, prefix)
         except (BotoCoreError, ClientError) as exc:
@@ -91,12 +105,15 @@ class InMemoryFileStorage:
         self.objects: dict[str, bytes] = {}
 
     async def put(self, key: str, data: bytes) -> None:
+        """Store an object."""
         self.objects[key] = data
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         self.objects.pop(key, None)
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         for key in [key for key in self.objects if key.startswith(prefix)]:
             del self.objects[key]
 
@@ -114,12 +131,15 @@ class DeleteAfterCommitStorage:
         self._after_commit = after_commit
 
     async def put(self, key: str, data: bytes) -> None:
+        """Store an object."""
         await self._storage.put(key, data)
 
     async def delete(self, key: str) -> None:
+        """Delete an object."""
         self._after_commit.add(partial(self._run, self._storage.delete, key))
 
     async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object under a prefix."""
         self._after_commit.add(partial(self._run, self._storage.delete_prefix, prefix))
 
     @staticmethod

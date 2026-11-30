@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def database_lifespan(app: FastAPI, settings: Settings) -> AsyncGenerator[None]:
+    """Create the engine and session factory at startup, dispose the engine on shutdown."""
     engine = create_async_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
     app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     logger.info("Database engine started")

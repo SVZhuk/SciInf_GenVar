@@ -25,6 +25,8 @@ type InfoValue = str | bool
 
 @dataclass(frozen=True, slots=True)
 class ParsedVariant:
+    """One variant parsed from a VCF line."""
+
     chrom: str
     pos: int
     vcf_id: str | None
@@ -38,11 +40,14 @@ class ParsedVariant:
 
 @dataclass(frozen=True, slots=True)
 class ParsedVcf:
+    """The variants parsed from a VCF file."""
+
     sample_count: int
     variants: list[ParsedVariant]
 
 
 def parse_vcf(lines: list[str]) -> ParsedVcf:
+    """Parse the lines of a VCF file."""
     if not lines or not lines[0].startswith(FILEFORMAT_PREFIX):
         raise InvalidFileFormatError("first line must be ##fileformat=VCFv4.x", 1)
     header_no = next((no for no, line in enumerate(lines, 1) if not line.startswith("##")), None)
