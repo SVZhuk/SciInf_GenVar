@@ -81,3 +81,56 @@ def clinvar_text(header: str, *rows: str) -> bytes:
 
 def sample_clinvar() -> bytes:
     return clinvar_text(SIMPLIFIED_HEADER, SIMPLIFIED_ROW)
+
+
+ANALYSIS_RECORDS = (
+    *VCF_RECORDS,
+    "chr7\t300\t.\tG\tT\t150\tPASS\tAF=0.5",
+    "chrX\t400\t.\tT\tC\t200\tPASS\tAF=0.05",
+    "chr9\t500\t.\tA\t.\t10\t.\t.",
+)
+
+
+def analysis_vcf() -> bytes:
+    """Six variants: four known to analysis_clinvar, one unknown ALT, one reference-only line."""
+    return vcf_text(*ANALYSIS_RECORDS).encode()
+
+
+def simplified_row(
+    chrom: str,
+    start: int,
+    ref: str,
+    alt: str,
+    gene: str = "BRCA1",
+    significance: str = "Pathogenic",
+    assembly: str = "GRCh38",
+) -> str:
+    fields = [
+        "1",
+        "single nucleotide variant",
+        "name",
+        gene,
+        significance,
+        "criteria provided, single submitter",
+        assembly,
+        chrom,
+        str(start),
+        str(start + len(ref) - 1),
+        ref,
+        alt,
+    ]
+    return "\t".join(fields)
+
+
+ANALYSIS_ROWS = (
+    simplified_row("1", 100, "A", "G", "BRCA1", "Pathogenic"),
+    simplified_row("2", 200, "C", "T", "TP53", "Likely pathogenic"),
+    simplified_row("7", 300, "G", "T", "BRCA2", "Pathogenic/Likely pathogenic"),
+    simplified_row("X", 400, "T", "C", "BRCA1", "Benign"),
+    simplified_row("1", 100, "A", "G", "OLD", "Benign", assembly="GRCh37"),
+)
+
+
+def analysis_clinvar(*rows: str) -> bytes:
+    """GRCh38 entries for four of the analysis_vcf variants, plus one GRCh37 row."""
+    return clinvar_text(SIMPLIFIED_HEADER, *(rows or ANALYSIS_ROWS))
