@@ -72,10 +72,10 @@ services:
           '-c',
           "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/')",
         ]
-      interval: 5s
+      interval: 30s
       timeout: 5s
       start_period: 5s
-      retries: 5
+      retries: 3
 
   migrate:
     <<: *api
