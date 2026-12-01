@@ -137,8 +137,8 @@ curl 'http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/high-risk-variants?min
 
 Automated tests build their inputs in code (`tests/samples.py`). For trying the API by hand,
 `scripts/generate_test_datasets.sh` fills the git-ignored `datasets/` folder with small synthetic
-files, slices of real public releases (ClinVar, 1000 Genomes) and files the API must reject.
-Never commit them.
+files, slices of real public releases (ClinVar, 1000 Genomes), VCF and ClinVar files that overlap
+so annotation has matches, and files the API must reject. Never commit them.
 
 ```bash
 scripts/generate_test_datasets.sh              # into datasets/
@@ -146,20 +146,41 @@ scripts/generate_test_datasets.sh /tmp/gva     # or any other folder
 FORCE=1 scripts/generate_test_datasets.sh      # download again; otherwise existing files are kept
 ```
 
-Needs `curl`, `gzip` and `awk`; the 1000 Genomes slice also needs `bcftools`
-(`sudo apt install bcftools`) and is skipped without it. Only the first lines or one region of
-each release are downloaded, a few MB in all.
+Needs `curl`, `gzip`, `awk` and `sort`; the 1000 Genomes slice also needs `bcftools`
+(`sudo apt install bcftools`, or `conda install -c bioconda bcftools`) with https support: a
+build from source needs libcurl (`sudo apt install libcurl4-openssl-dev` before `./configure`).
+Without it the slice is skipped and the overlap files have GRCh38 rows only; rebuild them with
+`FORCE=1` once bcftools works. Only the first lines or one region of each release are kept, a
+few MB in all; building the overlap files streams the full ClinVar summary once (about 400 MB,
+about a minute, nothing stored). The script prints the number of matches each pair should give.
 
 | File | Endpoint | Expected |
 |---|---|---|
 | `calls.vcf`, `calls.vcf.gz` | vcf | 201, 3 variants (one multi-allelic line), AF on each |
-| `1kg_chr22_small.vcf.gz` | vcf | 201, 1000 Genomes chr22 region (GRCh37) with AF per ALT allele |
+| `1kg_chr22_small.vcf.gz` | vcf | 201, 1000 Genomes chr22 region around CHEK2 (GRCh37) with AF per ALT allele |
 | `clinvar_head.vcf.gz` | vcf | 201, ClinVar VCF without an AF key, so `af` is null on every variant |
 | `variant_summary_head.txt` | annotation | 201, full format, first 20,000 rows; some rows lack coordinates and count as invalid |
-| `clinvar_simplified.tsv` | annotation | 201, the same rows in the simplified 12-column format |
+| `clinvar_simplified.tsv` | annotation | 201, the same rows in the simplified 12-column format; `Start`/`Stop` are the VCF position and span (`PositionVCF`), so indels match like the full format |
+| `clinvar_matched.vcf`, `clinvar_matched.vcf.gz` | vcf | 201, 332 records built from 300 GRCh38 rows of `variant_summary_head.txt` (`chr` prefix, generated QUAL and AF) plus 32 records that must stay unannotated |
+| `clinvar_overlap_full.txt` | annotation | 201, full format, the real ClinVar rows at the positions of `clinvar_head.vcf.gz` (GRCh38) and `1kg_chr22_small.vcf.gz` (GRCh37) |
+| `clinvar_overlap_simplified.tsv` | annotation | 201, the same rows in the simplified format |
 | `rejected/calls.txt` | vcf | 422, wrong extension |
 | `rejected/fake.vcf.gz` | vcf | 422, `.gz` name but not gzip |
 | `rejected/bad_af.vcf` | vcf | 422, one AF value for two ALT alleles |
+
+Annotation by hand: annotate applies every annotation file of a project, so use one project per
+pair. Expected `annotations` in the annotate response (counts from the current ClinVar release;
+the script prints them for yours):
+
+| VCF | Annotation file | `assembly` | Annotations |
+|---|---|---|---|
+| `clinvar_matched.vcf[.gz]` | `clinvar_simplified.tsv` or `variant_summary_head.txt` | GRCh38 | 300 (the 32 other records stay unannotated) |
+| `clinvar_matched.vcf` | `clinvar_simplified.tsv` | GRCh37 | 0 (wrong build) |
+| `clinvar_head.vcf.gz` | `clinvar_overlap_full.txt` or `clinvar_overlap_simplified.tsv` | GRCh38 | 4954 |
+| `1kg_chr22_small.vcf.gz` | `clinvar_overlap_full.txt` or `clinvar_overlap_simplified.tsv` | GRCh37 | 171 |
+
+`clinvar_matched.vcf` also exercises the other endpoints: every significance appears, and
+`high-risk-variants` returns hits with the default thresholds.
 
 ## Quality checks
 
