@@ -39,6 +39,10 @@ class FileStorage(Protocol):
         """Store the content of a binary file, read from its start; the file may be closed after."""
         ...
 
+    async def download(self, key: str, file: BinaryIO) -> None:
+        """Write the content of an object into a binary file, leaving it at its end."""
+        ...
+
     async def delete(self, key: str) -> None:
         """Delete an object."""
         ...
@@ -63,6 +67,14 @@ class S3FileStorage:
         except (BotoCoreError, ClientError, S3UploadFailedError) as exc:
             raise FileStorageError(f"S3 could not store key={key}") from exc
         logger.debug("Stored object key=%s", key)
+
+    async def download(self, key: str, file: BinaryIO) -> None:
+        """Stream an object from S3 in parts into the file."""
+        try:
+            await asyncio.to_thread(self._client.download_fileobj, self._bucket, key, file)
+        except (BotoCoreError, ClientError) as exc:
+            raise FileStorageError(f"S3 could not read key={key}") from exc
+        logger.debug("Read object key=%s", key)
 
     async def delete(self, key: str) -> None:
         """Delete an object."""
@@ -109,6 +121,13 @@ class InMemoryFileStorage:
         file.seek(0)
         self.objects[key] = file.read()
 
+    async def download(self, key: str, file: BinaryIO) -> None:
+        """Write an object into the file."""
+        try:
+            file.write(self.objects[key])
+        except KeyError as exc:
+            raise FileStorageError(f"no object key={key}") from exc
+
     async def delete(self, key: str) -> None:
         """Delete an object."""
         self.objects.pop(key, None)
@@ -140,6 +159,10 @@ class TransactionalFileStorage:
         """
         self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
         await self._storage.put(key, file)
+
+    async def download(self, key: str, file: BinaryIO) -> None:
+        """Reads are not part of the transaction."""
+        await self._storage.download(key, file)
 
     async def delete(self, key: str) -> None:
         """Delete an object."""

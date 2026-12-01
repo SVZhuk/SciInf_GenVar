@@ -53,6 +53,46 @@ async def test_s3_put_writes_object(s3_client: S3Client) -> None:
     assert s3_client.get_object(Bucket=BUCKET, Key="a/b.vcf")["Body"].read() == b"data"
 
 
+async def test_s3_download_reads_object(s3_client: S3Client) -> None:
+    storage = S3FileStorage(s3_client, BUCKET)
+    await storage.put("a/b.txt", io.BytesIO(b"data"))
+    file = io.BytesIO()
+
+    await storage.download("a/b.txt", file)
+
+    assert file.getvalue() == b"data"
+
+
+async def test_s3_download_missing_key_becomes_storage_error(s3_client: S3Client) -> None:
+    with pytest.raises(FileStorageError):
+        await S3FileStorage(s3_client, BUCKET).download("missing", io.BytesIO())
+
+
+async def test_in_memory_download_reads_object() -> None:
+    storage = InMemoryFileStorage()
+    await storage.put("a", io.BytesIO(b"x"))
+    file = io.BytesIO()
+
+    await storage.download("a", file)
+
+    assert file.getvalue() == b"x"
+
+
+async def test_in_memory_download_missing_key_becomes_storage_error() -> None:
+    with pytest.raises(FileStorageError):
+        await InMemoryFileStorage().download("missing", io.BytesIO())
+
+
+async def test_transactional_storage_downloads_at_once() -> None:
+    inner = InMemoryFileStorage()
+    await inner.put("a", io.BytesIO(b"x"))
+    file = io.BytesIO()
+
+    await TransactionalFileStorage(inner, AfterCommit()).download("a", file)
+
+    assert file.getvalue() == b"x"
+
+
 async def test_s3_delete_removes_object(s3_client: S3Client) -> None:
     storage = S3FileStorage(s3_client, BUCKET)
     await storage.put("a/b.vcf", io.BytesIO(b"data"))
