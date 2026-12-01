@@ -231,6 +231,10 @@ scripts/generate_test_datasets.sh
 docker compose up --build    # then annotate each pair, one project per pair (README, "Test data")
 ```
 
+For data that overlaps, run `scripts/generate_test_datasets.sh` and follow "Annotation by hand"
+in [README.md](../README.md#test-data): each VCF has an annotation file built for it, and the
+script prints how many annotations each pair must give.
+
 ## Common pitfalls
 
 - Matching on `Start` in the full format: wrong for indels; use `PositionVCF`.
