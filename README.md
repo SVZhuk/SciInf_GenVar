@@ -1,12 +1,14 @@
 # Genomic Variant Analysis Platform
 
 REST API to upload VCF files, filter and annotate genomic variants and retrieve summaries.
-Scope so far: projects (week 1), VCF and ClinVar annotation file uploads (week 2).
+Scope so far: projects (week 1), VCF and ClinVar annotation file uploads (week 2), variant
+annotation, filtering, summary and high-risk report (week 3).
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-You are on `week_2_implementation`: the full working solution up to week 2. The step-by-step
-walkthroughs are [docs/week-01-implementation.md](docs/week-01-implementation.md) and
-[docs/week-02-implementation.md](docs/week-02-implementation.md).
+You are on `week_3_implementation`: the full working solution up to week 3. The step-by-step
+walkthroughs are [docs/week-01-implementation.md](docs/week-01-implementation.md),
+[docs/week-02-implementation.md](docs/week-02-implementation.md) and
+[docs/week-03-implementation.md](docs/week-03-implementation.md).
 
 ## Branches
 
@@ -18,6 +20,7 @@ Each branch builds on the previous.
 | `week_1_setup` | `main` plus detailed guidance: concrete layer layout, filled-in architecture, extra Claude Code skill | Build week 1 with a clear target structure |
 | `week_1_implementation` | `week_1_setup` plus the full working week 1 solution and a step-by-step walkthrough | Compare your work or study a reference implementation |
 | `week_2_implementation` | `week_1_implementation` plus VCF and annotation file endpoints and the week 2 walkthrough | Compare your week 2 work |
+| `week_3_implementation` | `week_2_implementation` plus annotation, variant filters, summary, high-risk report and the week 3 walkthrough | Compare your week 3 work |
 
 ## Requirements
 
@@ -78,6 +81,10 @@ Rebuild the image (`docker compose up --build`) after adding a migration.
 | GET | /api/v1/projects/{project_id}/annotation/?limit=&offset= | 200 | 404, 422 |
 | GET | /api/v1/projects/{project_id}/annotation/{annotation_id} | 200 | 404 |
 | DELETE | /api/v1/projects/{project_id}/annotation/{annotation_id} | 204 | 404 |
+| POST | /api/v1/analysis/{vcf_id}/annotate?assembly=GRCh38 | 200 run counts | 404, 422 |
+| GET | /api/v1/analysis/{vcf_id}/variants?min_quality=&max_quality=&min_af=&max_af=&chrom=&gene=&significance=&limit=50&offset= | 200 | 404, 422 |
+| GET | /api/v1/analysis/{vcf_id}/summary | 200 | 404, 422 |
+| GET | /api/v1/analysis/{vcf_id}/high-risk-variants?min_qual=100&min_af=0.1&limit=50&offset= | 200 | 404, 422 |
 | GET | /health | 200 | |
 
 Upload rules:
@@ -96,10 +103,34 @@ Upload rules:
   of letters, digits, `.`, `_` or `-`); every log line of the request shows the same id. Upload logs carry ids and counts, never the
   file name, which is client input.
 
-Example upload (files from [Test data](#test-data)):
+Analysis rules:
+
+- Annotate applies every annotation file of the VCF's project and replaces the annotations of an
+  earlier run. A variant matches a ClinVar row of the chosen `assembly` (GRCh37 or GRCh38, default
+  GRCh38) on chromosome (`chr1` and `1` are the same, `chrM` is `MT`), position, reference and
+  alternate allele. ClinVar positions come from `Start` (simplified format) or `PositionVCF` (full
+  format), alleles from `ReferenceAlleleVCF` and `AlternateAlleleVCF`.
+- Clinical significance is stored as the ClinVar VCF writes it: `Likely pathogenic` becomes
+  `Likely_pathogenic`; the `significance` filter accepts either spelling.
+  Matching is otherwise exact and case-sensitive (`Pathogenic`, not `pathogenic`); `na` or `-` is 422.
+- The `chrom` filter is exact: it compares the chromosome as the VCF file writes it (`chr1`).
+- Bounds are inclusive; a variant without QUAL (or AF) fails any QUAL (or AF) bound; a minimum
+  above its maximum is 422. `gene` and `significance` must hold on the same annotation.
+- High-risk variants are `Pathogenic`, `Likely_pathogenic` or `Pathogenic/Likely_pathogenic`
+  with QUAL >= `min_qual` and AF >= `min_af`.
+- The summary has QUAL statistics (variants with a QUAL), AF in ten buckets of width 0.1 (AF 1.0
+  in the last) plus a count without AF, the top 10 genes and the counts per significance (both
+  count distinct variants).
+
+Example (files from [Test data](#test-data)):
 
 ```bash
 curl -F file=@datasets/calls.vcf.gz http://127.0.0.1:8000/api/v1/projects/<project_id>/vcf/
+curl -F file=@datasets/clinvar_simplified.tsv http://127.0.0.1:8000/api/v1/projects/<project_id>/annotation/
+curl -X POST http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/annotate
+curl 'http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/variants?significance=Pathogenic&min_quality=30'
+curl http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/summary
+curl 'http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/high-risk-variants?min_qual=50'
 ```
 
 ## Test data

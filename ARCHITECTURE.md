@@ -24,6 +24,7 @@ flowchart LR
 | Postgres (local Docker) | Relational storage | **[done]** week 1 |
 | GitHub Actions: lint, format, type check, tests | Quality gate on every push and PR | **[done]** week 1 |
 | S3 file storage (moto server locally) | Raw uploaded files, referenced by `s3_key` | **[done]** week 2 |
+| Variant analysis | ClinVar annotation, variant filters, summary, high-risk report | **[done]** week 3 |
 | AWS S3 bucket | Production bucket (Terraform) | **[planned]** |
 | AWS RDS Postgres | Managed production database | **[planned]** |
 | ECR + ECS Fargate + ALB | Image registry, serverless containers, load balancer | **[planned]** |
@@ -86,15 +87,16 @@ writes (decision 10); hiding S3 inside a repository would hide that decision.
 |---|---|---|
 | Application Factory | `create_app(settings)` in `app/main.py` | Fresh, explicitly configured app per test; no import-time side effects |
 | Layered architecture | routes, services, repositories | Each change touches one layer |
-| Repository | `ProjectRepository`, `VcfFileRepository`, `AnnotationFileRepository` Protocols, each with a SQLAlchemy and an in-memory implementation; file repositories extend the generic `ProjectFileRepository[M]` | Storage swappable without touching services or routes |
+| Repository | `ProjectRepository`, `VcfFileRepository`, `AnnotationFileRepository`, `AnalysisRepository` Protocols, each with a SQLAlchemy and an in-memory implementation; file repositories extend the generic `ProjectFileRepository[M]` | Storage swappable without touching services or routes |
 | Strategy (via Protocol) | `FileStorage`: `S3FileStorage`, `InMemoryFileStorage` | Services and tests never need a real S3 |
-| Service Layer | `ProjectService`, `VcfFileService`, `AnnotationFileService` | One home for multi-step use cases (validate, parse, insert rows, write S3) |
+| Service Layer | `ProjectService`, `VcfFileService`, `AnnotationFileService`, `AnalysisService` | One home for multi-step use cases (validate, parse, insert rows, write S3) |
 | Dependency Injection | `Annotated[..., Depends(...)]` in `app/api/deps.py` | Routes receive ready services; tests override one provider |
 | Unit of Work | `get_session`: `session.begin()` per request, then the commit or the rollback queue of `AfterCommit` | One transaction per request; S3 deletes run only after a successful commit, new objects are removed after a rollback |
 | Decorator | `TransactionalFileStorage` wraps any `FileStorage` | Services stay unaware that deletes are deferred and writes are undone on rollback |
 | Template (generics) | `ProjectFileMixin`, `ProjectFileRepository[M]`, `require_file`, `in_thread_batches[T]` | Each file type writes only what differs: its columns, its parser, its `add` |
+| Query object | `VariantFilter`: one variant query path for the filter endpoint and the high-risk report (SQL `WHERE` + `EXISTS`, or a Python predicate in memory) | No second query to keep in step |
 | Exception handler | `register_error_handlers` in `app/api/errors.py`, `STATUS_BY_ERROR` | Routes have no try/except; every error body has the same shape |
-| DTO | `ProjectCreate`, `ProjectRead`, `ProjectFileRead` (base of `VcfFileRead`, `AnnotationFileRead`), `VcfFileDetail`; parser output `ParsedVariant` | Clients cannot set server-owned fields; `s3_key` never leaves the server |
+| DTO | `ProjectCreate`, `ProjectRead`, `ProjectFileRead` (base of `VcfFileRead`, `AnnotationFileRead`), `VcfFileDetail`, `AnnotatedVariantRead`, `VcfSummaryRead`; query models `VariantQuery`, `HighRiskQuery`; parser output `ParsedVariant`, `ClinVarEntry` | Clients cannot set server-owned fields; `s3_key` never leaves the server |
 
 SOLID in practice:
 - Single responsibility: one job per layer (table above).
@@ -117,9 +119,9 @@ app/
   models/                    one module per table; project_file.py: ProjectFileMixin (shared file columns)
   schemas/                   one module per resource; project_file.py: ProjectFileRead base
   repositories/              one module per aggregate; project_file.py: generic ProjectFileRepository[M]
-  services/                  one module per resource; project_files.py: require_project, require_file, require_extension, logged_rejection, in_thread_batches
+  services/                  one module per resource; analysis.py: annotate (match_key, add_entries, match_variants), queries, summary; project_files.py: require_project, require_file, require_extension, logged_rejection, in_thread_batches
   storage/                   files.py: FileStorage Protocol, S3 and in-memory implementations
-  parsers/                   text.py (filename, streaming gunzip and lines), vcf.py (lazy), clinvar.py
+  parsers/                   text.py (filename, streaming gunzip and lines), vcf.py (lazy), clinvar.py (counts, iter_clinvar_entries)
   api/uploads.py             Upload, check_upload: the spooled upload with the size limit (413)
   api/errors.py              register_error_handlers: domain error base class to HTTP status
   api/deps.py                services, storage, UploadDep
@@ -174,8 +176,8 @@ sequenceDiagram
 
 ## 6. Data model
 
-Target relational schema. Implemented: `projects` (week 1), `vcf_files`, `variants`, `annotation_files`
-(week 2). `annotations` is planned.
+Implemented: `projects` (week 1), `vcf_files`, `variants`, `annotation_files` (week 2), `annotations`
+(week 3).
 
 ```mermaid
 erDiagram
@@ -225,13 +227,11 @@ erDiagram
         timestamptz uploaded_at "default now()"
     }
     annotations {
-        bigint annotation_id PK
+        bigint annotation_id PK "identity"
         bigint variant_id FK "on delete cascade"
         uuid annotation_file_id FK "on delete cascade"
-        varchar(50) gene "nullable"
-        varchar(100) consequence "nullable"
-        varchar(50) clinical_significance "nullable"
-        jsonb extra
+        text gene "nullable, GeneSymbol"
+        text clinical_significance "nullable, e.g. Likely_pathogenic"
     }
 ```
 
@@ -241,7 +241,7 @@ erDiagram
 | `vcf_files` | **[done]** | `fk_vcf_files_project_id_projects` (cascade), `uq_vcf_files_s3_key`, `ix_vcf_files_project_id` |
 | `variants` | **[done]** | FK to vcf_files (cascade); `ix_variants_vcf_file_id_variant_id` (paging, cascade); `ix_variants_chrom_pos` for region queries; no unique index on alleles (decision 16) |
 | `annotation_files` | **[done]** | FK to projects (cascade), `uq_annotation_files_s3_key`, `ix_annotation_files_project_id` |
-| `annotations` | **[planned]** | FKs to variants and annotation_files (cascade); unique (`variant_id`, `annotation_file_id`); index on `gene` |
+| `annotations` | **[done]** | FKs to variants and annotation_files (cascade); `uq_annotations_variant_id_annotation_file_id` (also serves joins on `variant_id`); `ix_annotations_annotation_file_id`, `ix_annotations_gene`, `ix_annotations_clinical_significance` |
 
 Design decisions:
 - File bytes live in S3; the database stores only metadata and `s3_key`. Rows stay small and
@@ -257,8 +257,9 @@ Design decisions:
 - Free text read from a VCF (`chrom`, `ref`, `alt`, ...) is `text`: no natural length limit, and
   Postgres stores `text` and `varchar` the same way.
 - No `status` column on `vcf_files`: parsing is synchronous, so a row exists only for a parsed file.
-- `info` and `extra` are `jsonb`: VCF INFO fields and annotation columns differ by caller and tool.
-  Fields that become filters (for example `gene`, `consequence`) get their own columns.
+- `info` is `jsonb`: VCF INFO fields differ by caller. Fields that become filters get their own
+  columns (`af`, and on `annotations` `gene` and `clinical_significance`). The planned `consequence`
+  and `extra` columns were dropped: ClinVar has no consequence, and nothing else is read.
 - Enumerated values (`annotation_files.column_format`) are `VARCHAR` validated by a Python
   `StrEnum`, not native Postgres enums: adding a value is then an ordinary migration.
 - Deleting a project cascades to its files, variants and annotations (`ON DELETE CASCADE`).
@@ -290,8 +291,10 @@ Design decisions:
 | GET | `/api/v1/projects/{project_id}/annotation/` | 200 `list[AnnotationFileRead]` | 404 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 200 `AnnotationFileRead` | 404 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 204 | 404 | **[done]** |
-| GET | `/api/v1/vcf-files/{vcf_file_id}/variants/?chrom=&start=&end=&gene=&limit=&offset=` | 200 page | 404, 422 | **[planned]** |
-| GET | `/api/v1/projects/{project_id}/summary/` | 200 counts by chrom, consequence, significance | 404 | **[planned]** |
+| POST | `/api/v1/analysis/{vcf_id}/annotate?assembly=GRCh38` | 200 `AnnotationRunRead` (files, entries, annotations, annotated variants) | 404, 422 | **[done]** |
+| GET | `/api/v1/analysis/{vcf_id}/variants?min_quality=&max_quality=&min_af=&max_af=&chrom=&gene=&significance=&limit=50&offset=` | 200 `list[AnnotatedVariantRead]` | 404, 422 (also min above max) | **[done]** |
+| GET | `/api/v1/analysis/{vcf_id}/summary` | 200 `VcfSummaryRead` | 404, 422 | **[done]** |
+| GET | `/api/v1/analysis/{vcf_id}/high-risk-variants?min_qual=100&min_af=0.1&limit=50&offset=` | 200 `list[AnnotatedVariantRead]` | 404, 422 | **[done]** |
 
 Conventions: collection paths end with a slash, item paths do not (the week 1 project delete moved
 from `/{project_id}/` to `/{project_id}` in week 2; FastAPI answers the old path with a 307
@@ -344,7 +347,7 @@ definition plus Secrets Manager in AWS.
 | `tests/api/` | HTTP contract through the real app | in memory (dependency override) |
 | `tests/integration/` | SQL repository, full stack with lifespan | Postgres `test_db`, rolled back per test |
 
-Line coverage gate: 80% (`[tool.coverage.report] fail_under`), currently about 99% (193 tests).
+Line coverage gate: 80% (`[tool.coverage.report] fail_under`), currently about 99% (372 tests).
 S3 code is tested against moto in process; API and integration tests use `InMemoryFileStorage`.
 Tests follow FIRST and Arrange, Act, Assert. Every endpoint has a happy-path test plus one test per
 documented error status.
@@ -388,6 +391,14 @@ documented error status.
 | 23 | Local S3 creates its bucket at startup (`scripts/moto_server.py`) | moto keeps everything in memory; a one-off init container would leave a restarted `s3` without a bucket |
 | 24 | Duplicate uploads allowed: each gets its own id, rows and object | Safe and simple; rejecting would need a content hash column and a unique constraint |
 | 25 | File lists paged with `limit` (1 to 1000, default 100) and `offset`, oldest first | No response grows with the number of files |
+| 26 | Annotation runs synchronously and applies every annotation file of the VCF's project; a new run replaces the previous annotations of that VCF in the same transaction | KISS like decision 9; re-running after a new ClinVar upload is idempotent |
+| 27 | Matching in the service: ClinVar entries into a dict keyed by (chrom, pos, ref, alt), variants streamed in keyset pages of 5000 and looked up | The ClinVar side is capped by `MAX_UPLOAD_BYTES`, a VCF is not; pure functions (`match_key`, `match_variants`) are unit tested; the in-memory repository needs no SQL twin |
+| 28 | `assembly` query parameter (GRCh37 or GRCh38, default GRCh38); only rows of that build match | ClinVar lists every allele once per build at different positions; a VCF does not say its build |
+| 29 | Keys normalised on both sides: `chr` prefix dropped, `M` is `MT`, alleles upper case; ClinVar positions from `Start` (simplified) or `PositionVCF` (full), alleles from `ReferenceAlleleVCF`/`AlternateAlleleVCF` | VCF and ClinVar name chromosomes differently; only the VCF-style columns line up with VCF records |
+| 30 | Clinical significance stored as the ClinVar VCF writes it (`Likely_pathogenic`), query input normalised the same way | `Likely pathogenic` and `Likely_pathogenic` mean one thing; exact match keeps the index usable |
+| 31 | Filters are inclusive; a variant without QUAL or AF fails any bound on it; min above max is 422; gene and significance must hold on the same annotation | Same answer from SQL and from memory; an impossible range is a client error, not an empty page |
+| 32 | Summary aggregates run in Postgres (`avg`, `percentile_cont`, `width_bucket` into 10 AF buckets, AF 1.0 in the last); top genes and significance count distinct variants | Millions of rows never leave the database; a variant annotated by two files counts once |
+| 33 | Analysis endpoints address a VCF by id alone (`/analysis/{vcf_id}`), as the task specifies | The id is a UUID, unique on its own; the project is read from the VCF row |
 
 ## 10. Changelog by week
 
@@ -410,3 +421,12 @@ coverage about 99%. Second review fixes: reference-only lines stored with `alt` 
 repeated variants kept, uploads streamed end to end, new S3 objects removed on rollback, 413
 mapped through `STATUS_BY_ERROR`, paged file lists, request id in logs and responses, upload
 summary with duration; duplicate uploads allowed on purpose.
+
+### Week 3
+`annotations` table and migration (unique per variant and annotation file, cascades from variants
+and annotation files). ClinVar entries parsed for matching (`iter_clinvar_entries`, both formats,
+assembly filter, normalised significance). Analysis endpoints: annotate against every annotation file
+of the project (downloaded from S3, `FileStorage.download`), filtered variant query with annotations,
+scientific summary computed in SQL, high-risk report. `get_by_id` and `list_all_for_project` on the
+file repositories; constraint naming uses every column of a unique constraint. 372 tests, coverage
+about 99%.
