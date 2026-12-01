@@ -89,101 +89,87 @@ Rebuild the image (`docker compose up --build`) after adding a migration.
 
 Upload rules:
 
-- Lists are paged: `limit` 1 to 1000 (default 100), `offset` from 0; files are listed oldest first.
-- Every VCF data line is stored. A multi-allelic line gives one variant per ALT allele; a
-  reference-only line (`ALT` is `.`) gives one variant with `alt` and `af` null; a repeated
-  (`CHROM`, `POS`, `REF`, `ALT`) is stored again, as in the file.
-- A ClinVar row is a valid entry when it has as many fields as the header, `AlleleID`, `Start`
-  and `Stop` are positive integers with `Start` <= `Stop`, and `Chromosome` is known (not empty,
-  `na` or `-`). Other rows are skipped and counted as invalid (the count is logged, only
-  `entry_count` is stored); a file with no valid entry is rejected with 422.
-- Uploading the same file twice is allowed on purpose: each upload gets its own id, row and
-  stored object.
-- Every response carries an `X-Request-ID` header (the client's own if it is 1 to 64 characters
-  of letters, digits, `.`, `_` or `-`); every log line of the request shows the same id. Upload logs carry ids and counts, never the
-  file name, which is client input.
+- Lists are paged: `limit` 1 to 1000 (default 100), `offset` from 0, oldest first.
+- Every VCF data line is stored: one variant per ALT allele; a reference-only line (`ALT` is `.`)
+  gives one variant with `alt` and `af` null; repeated variants are stored again.
+- A ClinVar row is valid when it has as many fields as the header, positive integer `AlleleID`,
+  `Start` and `Stop` with `Start` <= `Stop`, and a known `Chromosome` (not empty, `na` or `-`).
+  Invalid rows are counted and logged; a file without a valid row is rejected with 422.
+- The same file may be uploaded twice; each upload gets its own id, rows and stored object.
+- Every response carries `X-Request-ID` (the client's own if it is 1 to 64 characters of letters,
+  digits, `.`, `_` or `-`), and every log line of the request shows it. Logs carry ids and counts,
+  never file names.
 
 Analysis rules:
 
-- Annotate applies every annotation file of the VCF's project and replaces the annotations of an
-  earlier run. A variant matches a ClinVar row of the chosen `assembly` (GRCh37 or GRCh38, default
-  GRCh38) on chromosome (`chr1` and `1` are the same, `chrM` is `MT`), position, reference and
-  alternate allele. ClinVar positions come from `Start` (simplified format) or `PositionVCF` (full
-  format), alleles from `ReferenceAlleleVCF` and `AlternateAlleleVCF`.
-- Clinical significance is stored as the ClinVar VCF writes it: `Likely pathogenic` becomes
-  `Likely_pathogenic`; the `significance` filter accepts either spelling.
-  Matching is otherwise exact and case-sensitive (`Pathogenic`, not `pathogenic`); `na` or `-` is 422.
-- The `chrom` filter is exact: it compares the chromosome as the VCF file writes it (`chr1`).
-- Bounds are inclusive; a variant without QUAL (or AF) fails any QUAL (or AF) bound; a minimum
-  above its maximum is 422. `gene` and `significance` must hold on the same annotation.
-- High-risk variants are `Pathogenic`, `Likely_pathogenic` or `Pathogenic/Likely_pathogenic`
-  with QUAL >= `min_qual` and AF >= `min_af`.
-- The summary has QUAL statistics (variants with a QUAL), AF in ten buckets of width 0.1 (AF 1.0
-  in the last) plus a count without AF, the top 10 genes and the counts per significance (both
-  count distinct variants).
+- Annotate applies every annotation file of the VCF's project and replaces an earlier run's
+  annotations. A variant matches a ClinVar row of the chosen `assembly` (GRCh37 or GRCh38, default
+  GRCh38) on chromosome (`chr1` is `1`, `chrM` is `MT`), position, REF and ALT.
+- Significance is stored as the ClinVar VCF writes it (`Likely_pathogenic`). The filter also
+  accepts `Likely pathogenic`, is otherwise exact and case-sensitive, and rejects `na` or `-` (422).
+- The `chrom` filter is exact (`chr1`, as in the file). Bounds are inclusive; a variant without QUAL
+  or AF fails a bound on it; a minimum above its maximum is 422; `gene` and `significance` must
+  hold on the same annotation.
+- High-risk: `Pathogenic`, `Likely_pathogenic` or `Pathogenic/Likely_pathogenic` with QUAL >=
+  `min_qual` and AF >= `min_af`.
+- Summary: QUAL statistics over variants with a QUAL; AF in ten buckets of width 0.1 (1.0 in the
+  last) plus a count without AF; top 10 genes and counts per significance, by distinct variant.
 
-Example (files from [Test data](#test-data)):
+Example with files from [Test data](#test-data) (use the ids each response returns):
 
 ```bash
-curl -F file=@datasets/calls.vcf.gz http://127.0.0.1:8000/api/v1/projects/<project_id>/vcf/
-curl -F file=@datasets/clinvar_simplified.tsv http://127.0.0.1:8000/api/v1/projects/<project_id>/annotation/
-curl -X POST http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/annotate
-curl 'http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/variants?significance=Pathogenic&min_quality=30'
-curl http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/summary
-curl 'http://127.0.0.1:8000/api/v1/analysis/<vcf_file_id>/high-risk-variants?min_qual=50'
+API=http://127.0.0.1:8000/api/v1
+curl -F file=@datasets/clinvar_simplified.tsv $API/projects/<project_id>/annotation/
+curl -F file=@datasets/clinvar_matched.vcf $API/projects/<project_id>/vcf/
+curl -X POST $API/analysis/<vcf_file_id>/annotate
+curl "$API/analysis/<vcf_file_id>/variants?significance=Pathogenic&min_quality=30"
+curl $API/analysis/<vcf_file_id>/summary
+curl $API/analysis/<vcf_file_id>/high-risk-variants
 ```
 
 ## Test data
 
 Automated tests build their inputs in code (`tests/samples.py`). For trying the API by hand,
-`scripts/generate_test_datasets.sh` fills the git-ignored `datasets/` folder with small synthetic
-files, slices of real public releases (ClinVar, 1000 Genomes), VCF and ClinVar files that overlap
-so annotation has matches, and files the API must reject. Never commit them.
+`scripts/generate_test_datasets.sh` fills the git-ignored `datasets/` folder (never commit it):
 
 ```bash
-scripts/generate_test_datasets.sh              # into datasets/
+scripts/generate_test_datasets.sh              # into datasets/; existing files are kept
 scripts/generate_test_datasets.sh /tmp/gva     # or any other folder
-FORCE=1 scripts/generate_test_datasets.sh      # download again; otherwise existing files are kept
+FORCE=1 scripts/generate_test_datasets.sh      # rebuild everything
 ```
 
-Needs `curl`, `gzip`, `awk` and `sort`; the 1000 Genomes slice also needs `bcftools`
-(`sudo apt install bcftools`, or `conda install -c bioconda bcftools`) with https support: a
-build from source needs libcurl (`sudo apt install libcurl4-openssl-dev` before `./configure`).
-Without it the slice is skipped and the overlap files have GRCh38 rows only; rebuild them with
-`FORCE=1` once bcftools works. Only the first lines or one region of each release are kept, a
-few MB in all; building the overlap files streams the full ClinVar summary once (about 400 MB,
-about a minute, nothing stored). The script prints the number of matches each pair should give.
+Needs `curl`, `gzip`, `awk`, `sort`, and `bcftools` with https support for the 1000 Genomes slice
+(`sudo apt install bcftools` or `conda install -c bioconda bcftools`; a source build needs
+libcurl). Without bcftools the slice is skipped and the overlap files have GRCh38 rows only. The
+overlap files stream the full ClinVar summary once (about 400 MB, nothing stored); the script
+prints how many annotations each VCF and annotation file pair should give.
 
 | File | Endpoint | Expected |
 |---|---|---|
 | `calls.vcf`, `calls.vcf.gz` | vcf | 201, 3 variants (one multi-allelic line), AF on each |
-| `1kg_chr22_small.vcf.gz` | vcf | 201, 1000 Genomes chr22 region around CHEK2 (GRCh37) with AF per ALT allele |
-| `clinvar_head.vcf.gz` | vcf | 201, ClinVar VCF without an AF key, so `af` is null on every variant |
-| `variant_summary_head.txt` | annotation | 201, full format, first 20,000 rows; some rows lack coordinates and count as invalid |
-| `clinvar_simplified.tsv` | annotation | 201, the same rows in the simplified 12-column format; `Start`/`Stop` are the VCF position and span (`PositionVCF`), so indels match like the full format |
-| `clinvar_matched.vcf`, `clinvar_matched.vcf.gz` | vcf | 201, 332 records built from 300 GRCh38 rows of `variant_summary_head.txt` (`chr` prefix, generated QUAL and AF) plus 32 records that must stay unannotated |
-| `clinvar_overlap_full.txt` | annotation | 201, full format, the real ClinVar rows at the positions of `clinvar_head.vcf.gz` (GRCh38) and `1kg_chr22_small.vcf.gz` (GRCh37) |
-| `clinvar_overlap_simplified.tsv` | annotation | 201, the same rows in the simplified format |
+| `clinvar_matched.vcf`, `.vcf.gz` | vcf | 201, 300 variants from real GRCh38 ClinVar rows (`chr` prefix, generated QUAL and AF) plus 32 that must stay unannotated |
+| `clinvar_head.vcf.gz` | vcf | 201, start of the ClinVar VCF (GRCh38); no AF key, so `af` is null |
+| `1kg_chr22_small.vcf.gz` | vcf | 201, 1000 Genomes around CHEK2 (GRCh37), AF per ALT allele |
+| `variant_summary_head.txt` | annotation | 201, full format, first 20,000 rows; some invalid (no coordinates) |
+| `clinvar_simplified.tsv` | annotation | 201, the same rows, simplified format; `Start`/`Stop` hold the VCF position and span |
+| `clinvar_overlap_full.txt` | annotation | 201, full format, the real ClinVar rows at the positions of `clinvar_head.vcf.gz` and `1kg_chr22_small.vcf.gz` |
+| `clinvar_overlap_simplified.tsv` | annotation | 201, the same rows, simplified format |
 | `rejected/calls.txt` | vcf | 422, wrong extension |
 | `rejected/fake.vcf.gz` | vcf | 422, `.gz` name but not gzip |
 | `rejected/bad_af.vcf` | vcf | 422, one AF value for two ALT alleles |
 
 Annotation by hand: annotate applies every annotation file of a project, so use one project per
-pair. Expected `annotations` in the annotate response (counts from the current ClinVar release;
-the script prints them for yours):
+pair. Expected `annotations` (current ClinVar release; the script prints yours):
 
-| VCF | Annotation file | `assembly` | Annotations |
+| VCF | Annotation file (either) | `assembly` | Annotations |
 |---|---|---|---|
-| `clinvar_matched.vcf[.gz]` | `clinvar_simplified.tsv` or `variant_summary_head.txt` | GRCh38 | 300 (the 32 other records stay unannotated) |
+| `clinvar_matched.vcf` | `clinvar_simplified.tsv`, `variant_summary_head.txt` | GRCh38 | 300 |
 | `clinvar_matched.vcf` | `clinvar_simplified.tsv` | GRCh37 | 0 (wrong build) |
-| `clinvar_head.vcf.gz` | `clinvar_overlap_full.txt` or `clinvar_overlap_simplified.tsv` | GRCh38 | 4954 |
-| `1kg_chr22_small.vcf.gz` | `clinvar_overlap_full.txt` or `clinvar_overlap_simplified.tsv` | GRCh37 | 171 |
-
-`clinvar_matched.vcf` also exercises the other endpoints: every significance appears, and
-`high-risk-variants` returns hits with the default thresholds.
+| `clinvar_head.vcf.gz` | `clinvar_overlap_full.txt`, `clinvar_overlap_simplified.tsv` | GRCh38 | 4954 |
+| `1kg_chr22_small.vcf.gz` | `clinvar_overlap_full.txt`, `clinvar_overlap_simplified.tsv` | GRCh37 | 171 |
 
 ## Quality checks
 
-`poetry run python scripts/check.py` runs the full gate: dash check, ruff lint and format,
-`mypy app tests` (strict), pytest with the 80% coverage gate. CI
-(`.github/workflows/ci.yml`) runs the same checks on every push and pull request.
+`poetry run python scripts/check.py` runs the full gate: dash check, ruff lint and format, mypy
+(strict), pytest with the 80% coverage gate. CI (`.github/workflows/ci.yml`) runs the same checks
+on every push and pull request.

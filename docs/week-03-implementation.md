@@ -6,9 +6,8 @@ a set of filters, what the file looks like as a whole, and which variants are cl
 actionable. Read [ARCHITECTURE.md](../ARCHITECTURE.md) first and finish
 [week 2](week-02-implementation.md); this guide builds on that code.
 
-As in week 2, the guide explains the design and points to files, classes and functions on the
-`week_3_implementation` branch. Open the file next to the step, read it, then write your own
-version. Run `poetry run python scripts/check.py` at the end of each step.
+As in week 2, each step points to files and functions on `week_3_implementation`: read them, write
+your own version, and run `poetry run python scripts/check.py` at the end of the step.
 
 ## Task coverage
 
@@ -23,6 +22,7 @@ version. Run `poetry run python scripts/check.py` at the end of each step.
 | 7.3 `GET /analysis/{vcf_id}/summary` | Steps 5 and 6 (`summarize`) |
 | 7.4 `GET /analysis/{vcf_id}/high-risk-variants` | Step 6 (`high_risk_variants`) |
 | Rubric: logging, 80% coverage, FIRST tests | Step 6 (logging), step 8 (tests) |
+| Manual check that annotation finds matches | Step 9 (overlapping test datasets) |
 
 ## Definition of done
 
@@ -182,6 +182,7 @@ wires the SQL repositories; `router.py` includes the router. Routes import schem
 | `tests/unit/test_in_memory_analysis_repository.py` | each filter, NULL handling, paging keys, histogram, distinct gene counts |
 | `tests/unit/test_analysis_service.py` | matcher, annotate counts, replace, several files, assembly, failed download, logs, summary, high-risk |
 | `tests/unit/test_file_storage.py` | `download` on moto, in memory and through the decorator |
+| `tests/unit/test_in_memory_file_repositories.py` | `get_by_id`, `list_all_for_project` |
 | `tests/api/test_analysis.py` | every endpoint, every filter, 404 and 422 |
 | `tests/integration/test_analysis_repository.py` | the same filters and aggregates in Postgres, lock, cascades |
 | `tests/integration/test_files_e2e.py` | full lifecycle through the real app |
@@ -189,18 +190,30 @@ wires the SQL repositories; `router.py` includes the router. Routes import schem
 Test data is built in code: `analysis_vcf()` and `analysis_clinvar()` in `tests/samples.py` give
 six variants, four of them known to ClinVar, one GRCh37 row and one reference-only line.
 
+## Step 9. Test datasets that overlap
+
+Slices of real releases never overlap by chance: the first ClinVar rows by AlleleID are spread over
+the genome, the start of the ClinVar VCF is chr1 only. `scripts/generate_test_datasets.sh` builds
+pairs that do, and prints how many annotations each pair must give (table in
+[README.md](../README.md#test-data)):
+
+- `clinvar_matched.vcf`: 300 real GRCh38 ClinVar rows written as VCF records (`chr` prefix,
+  generated QUAL and AF), plus 32 records that must stay unannotated: an ALT that ClinVar does not
+  list at that position, and reference-only lines.
+- `clinvar_overlap_full.txt` and `clinvar_overlap_simplified.tsv`: the full ClinVar summary
+  streamed once and filtered to the positions of `clinvar_head.vcf.gz` (GRCh38) and the 1000
+  Genomes slice around CHEK2 (GRCh37).
+- The simplified files hold the VCF position in `Start`, so indels match like the full format.
+
 ## Final verification
 
 ```bash
 docker compose up -d db test_db
 poetry run alembic upgrade head && poetry run alembic check
 poetry run python scripts/check.py
-docker compose up --build    # then the curl examples in README.md
+scripts/generate_test_datasets.sh
+docker compose up --build    # then annotate each pair, one project per pair (README, "Test data")
 ```
-
-For data that overlaps, run `scripts/generate_test_datasets.sh` and follow "Annotation by hand"
-in [README.md](../README.md#test-data): each VCF has an annotation file built for it, and the
-script prints how many annotations each pair must give.
 
 ## Common pitfalls
 
