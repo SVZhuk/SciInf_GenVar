@@ -254,6 +254,9 @@ Design decisions:
   key over the alleles (a unique index could not hold one anyway: long indel alleles exceed the
   B-tree entry limit of about 2.7 KB).
 - `af` has its own column (one value per ALT allele) because variants are filtered by it.
+- `annotation_files.entry_count` counts valid ClinVar rows only: as many fields as the header,
+  positive integer `AlleleID`, `Start` and `Stop` with `Start` <= `Stop`, and a known `Chromosome`.
+  Invalid rows are counted in the upload log, not stored; a file without a valid row is a 422.
 - Free text read from a VCF (`chrom`, `ref`, `alt`, ...) is `text`: no natural length limit, and
   Postgres stores `text` and `varchar` the same way.
 - No `status` column on `vcf_files`: parsing is synchronous, so a row exists only for a parsed file.
@@ -283,11 +286,11 @@ Design decisions:
 | GET | `/api/v1/projects/{project_id}` | 200 | 404 | **[planned]** |
 | POST | `/api/v1/projects/{project_id}/complete/` | 200, sets `completed_at` | 404, 409 already completed | **[planned]** |
 | POST | `/api/v1/projects/{project_id}/vcf/` | 201 `VcfFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
-| GET | `/api/v1/projects/{project_id}/vcf/` | 200 `list[VcfFileRead]` | 404 | **[done]** |
+| GET | `/api/v1/projects/{project_id}/vcf/?limit=&offset=` | 200 `list[VcfFileRead]`, oldest first | 404, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset=` | 200 `VcfFileDetail` (metadata + variant page) | 404, 422 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/vcf/{vcf_id}` | 204 | 404 | **[done]** |
 | POST | `/api/v1/projects/{project_id}/annotation/` | 201 `AnnotationFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
-| GET | `/api/v1/projects/{project_id}/annotation/` | 200 `list[AnnotationFileRead]` | 404 | **[done]** |
+| GET | `/api/v1/projects/{project_id}/annotation/?limit=&offset=` | 200 `list[AnnotationFileRead]`, oldest first | 404, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 200 `AnnotationFileRead` | 404 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 204 | 404 | **[done]** |
 | GET | `/api/v1/vcf-files/{vcf_file_id}/variants/?chrom=&start=&end=&gene=&limit=&offset=` | 200 page | 404, 422 | **[planned]** |
@@ -298,7 +301,8 @@ from `/{project_id}/` to `/{project_id}` in week 2; FastAPI answers the old path
 redirect). `/api/v1` version prefix, 201 for create with a `Location` header that a GET resolves,
 204 for delete, 404 for unknown ids (also when a concurrent request deleted the row first), 409 for
 conflicts, 422 left to Pydantic.
-Lists will get `limit`/`offset` pagination once they can grow large (variants first).
+File lists and the variants of a VCF file are paged with `limit` (1 to 1000, default 100) and
+`offset` (decision 25); the project list is not paged yet.
 
 ## 8. Cross-cutting concerns
 
@@ -310,7 +314,7 @@ definition plus Secrets Manager in AWS.
 |---|---|---|---|
 | `DATABASE_URL` | yes | | `postgresql+asyncpg://...`; held as `SecretStr` |
 | `LOG_LEVEL` | no | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `TEST_DATABASE_URL` | tests only | `...localhost:5433/gva_test` | Integration tests |
+| `TEST_DATABASE_URL` | tests only | `...localhost:5433/gva_test` | Integration tests; the database name must end in `_test`, because the tests drop all tables |
 | `S3_BUCKET` | no | `gva-files` | Bucket for uploaded files |
 | `S3_ENDPOINT_URL` | no | none (AWS) | Local S3: `http://localhost:9000`, in Compose `http://s3:5000` |
 | `AWS_REGION` | no | `us-east-1` | Read as `aws_region` |
@@ -344,7 +348,7 @@ definition plus Secrets Manager in AWS.
 | `tests/api/` | HTTP contract through the real app | in memory (dependency override) |
 | `tests/integration/` | SQL repository, full stack with lifespan | Postgres `test_db`, rolled back per test |
 
-Line coverage gate: 80% (`[tool.coverage.report] fail_under`), currently about 99% (193 tests).
+Line coverage gate: 80% (`[tool.coverage.report] fail_under`), currently about 99% (251 tests).
 S3 code is tested against moto in process; API and integration tests use `InMemoryFileStorage`.
 Tests follow FIRST and Arrange, Act, Assert. Every endpoint has a happy-path test plus one test per
 documented error status.
@@ -398,15 +402,13 @@ Project skeleton, Poetry, Docker and Compose (db, test_db, migrate, api), settin
 tests (coverage about 98%), pre-commit, GitHub Actions CI.
 
 ### Week 2
-`vcf_files`, `variants`, `annotation_files` tables and migration; VCF parser (multi-allelic split,
-AF per allele, gzip/bgzip) and ClinVar parser (full and simplified formats); S3 file storage with
-moto server in Compose; VCF upload/list/get/delete and annotation upload/list/get/delete endpoints;
-project and file deletes remove S3 objects after the commit. Refactor: domain error hierarchy
-mapped in one handler (`api/errors.py`), `UploadDep`, shared file code (`ProjectFileMixin`,
-`ProjectFileRepository[M]`, `services/project_files.py`, `ProjectFileRead`). Review fixes: delete and
-upload races map to 404, project delete path without trailing slash, annotation `Location` and
-GET by id, line splitting and gzip padding, bucket created by the local S3 at startup; 214 tests,
-coverage about 99%. Second review fixes: reference-only lines stored with `alt` NULL (migration),
-repeated variants kept, uploads streamed end to end, new S3 objects removed on rollback, 413
-mapped through `STATUS_BY_ERROR`, paged file lists, request id in logs and responses, upload
-summary with duration; duplicate uploads allowed on purpose.
+`vcf_files`, `variants`, `annotation_files` tables and migrations; VCF parser (multi-allelic split,
+AF per allele, reference-only lines with `alt` NULL, repeated variants kept, gzip/bgzip) and ClinVar
+parser (full and simplified formats); S3 file storage with moto server in Compose, bucket created
+at startup; VCF upload/list/get/delete and annotation upload/list/get/delete endpoints with paged
+lists. Uploads stream end to end; new S3 objects are removed on rollback and deleted objects only
+after the commit; delete and upload races map to 404. Domain error hierarchy mapped in one handler
+(`api/errors.py`, 413 included), shared file code (`ProjectFileMixin`, `ProjectFileRepository[M]`,
+`services/project_files.py`, `ProjectFileRead`), request id in every log line and response, upload
+summary log with duration and counts; duplicate uploads allowed on purpose. 251 tests, coverage
+about 99%.

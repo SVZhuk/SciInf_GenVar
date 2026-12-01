@@ -53,6 +53,9 @@ poetry run pytest --cov                  # all tests, 80% coverage gate
 poetry run pytest -m "not integration"   # fast, no database
 ```
 
+Integration tests drop and recreate all tables, so `TEST_DATABASE_URL` must name a database
+ending in `_test`; the run stops otherwise.
+
 ## Migrations
 
 ```bash
@@ -93,8 +96,8 @@ Upload rules:
 - Uploading the same file twice is allowed on purpose: each upload gets its own id, row and
   stored object.
 - Every response carries an `X-Request-ID` header (the client's own if it is 1 to 64 characters
-  of letters, digits, `.`, `_` or `-`); every log line of the request shows the same id. Upload logs carry ids and counts, never the
-  file name, which is client input.
+  of letters, digits, `.`, `_` or `-`); every log line of the request shows the same id. Upload logs carry ids and counts, never
+  the file name, which is client input.
 
 Example upload (files from [Test data](#test-data)):
 
