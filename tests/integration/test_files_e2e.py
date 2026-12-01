@@ -8,7 +8,14 @@ import pytest_asyncio
 from httpx import AsyncClient
 
 from app.storage.files import InMemoryFileStorage
-from tests.samples import VCF_RECORDS, sample_clinvar, sample_vcf, vcf_text
+from tests.samples import (
+    VCF_RECORDS,
+    analysis_clinvar,
+    analysis_vcf,
+    sample_clinvar,
+    sample_vcf,
+    vcf_text,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -72,3 +79,24 @@ async def test_invalid_line_after_a_stored_batch_leaves_no_rows(
     assert response.status_code == 422
     assert (await e2e_client.get(f"{project_url}/vcf/")).json() == []
     assert storage.objects == {}
+
+
+async def test_analysis_lifecycle(e2e_client: AsyncClient, project_url: str) -> None:
+    await e2e_client.post(
+        f"{project_url}/annotation/", files={"file": ("clinvar.txt", analysis_clinvar())}
+    )
+    vcf = await e2e_client.post(
+        f"{project_url}/vcf/", files={"file": ("calls.vcf", analysis_vcf())}
+    )
+    analysis = f"/api/v1/analysis/{vcf.json()['vcf_file_id']}"
+
+    first = await e2e_client.post(f"{analysis}/annotate")
+    again = await e2e_client.post(f"{analysis}/annotate")
+
+    assert (first.json()["annotations"], again.json()["annotations"]) == (4, 4)
+    pathogenic = await e2e_client.get(f"{analysis}/variants", params={"significance": "Pathogenic"})
+    assert [v["pos"] for v in pathogenic.json()] == [100]
+    summary = (await e2e_client.get(f"{analysis}/summary")).json()
+    assert (summary["total_variants"], summary["quality"]["median"]) == (6, 100.0)
+    high_risk = await e2e_client.get(f"{analysis}/high-risk-variants")
+    assert [v["pos"] for v in high_risk.json()] == [300]
