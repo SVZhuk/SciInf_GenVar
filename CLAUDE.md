@@ -34,4 +34,5 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
   python/pytest/ruff/mypy/alembic via `poetry run`; never bare `pip`, `uv` or `python -m venv`.
 - Terraform in `infra/` follows the `terraform-aws` skill; run the `iac-guard` agent after infra/deploy/CI/container changes. `secret_guard` hook blocks credential files and secrets; never work around it.
 - Formatting/lint autofix and a `pyright` type-check (`app/` only, standard mode) run via hook after every edit; don't restate style rules or reformat manually.
-- Done = `/check` passes (`poetry run python scripts/check.py`; `mypy --strict` gates it; `pyright` is edit-time only). Many failures → `test-fixer` agent. Be brief; show diffs, not whole files.
+- Done = `/check` passes (`poetry run python scripts/check.py`; `mypy --strict` gates it; `pyright` is edit-time only);
+  for a finished feature also run `/sync-docs` (`docs-keeper` agent) before commit. Many failures → `test-fixer` agent. Be brief; show diffs, not whole files.
