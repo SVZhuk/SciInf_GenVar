@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 
-SPLIT = re.compile(r"&&|\|\||;|\|")
+SPLIT = re.compile(r"&&|\|\||;|\||\n")
 ASSIGNMENT = re.compile(r"^\w+=")
 BLOCKED = {
     "pip": "poetry add (deps) or poetry install",
