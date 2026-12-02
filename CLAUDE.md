@@ -16,8 +16,12 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
 
 ## Rules
 - Full type hints, `X | None`, Pydantic v2 API only. No `print`, no broad `except`.
-- Logging: module loggers (`logging.getLogger(__name__)`), lazy `%s` args, ids not payloads,
-  never log secrets, `DATABASE_URL` or request bodies.
+- Logging: module loggers (`logging.getLogger(__name__)`), lazy `%s` args. At INFO and above log
+  ids, counts, sizes and durations; never payloads or file/variant content.
+  Two dev-only switches, off by default and never set in `infra/`, CI or production:
+  `LOG_SQL` (statements and bound parameters via the `sqlalchemy.engine` logger, never `echo=True`)
+  and `LOG_PAYLOADS` (JSON request/response bodies at DEBUG on `app.payload`, truncated;
+  uploaded files never). Never log secrets, `DATABASE_URL`, auth headers or cookies.
 - Tests: unit tests (in-memory repository, no IO) + API tests + Postgres integration tests;
   line coverage >= 80% gates `/check`; FIRST principles, one behaviour per test.
 - Reuse existing patterns; ask before adding abstractions, dependencies or changing API shapes.

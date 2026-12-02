@@ -316,6 +316,8 @@ definition plus Secrets Manager in AWS.
 |---|---|---|---|
 | `DATABASE_URL` | yes | | `postgresql+asyncpg://...`; held as `SecretStr` |
 | `LOG_LEVEL` | no | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `LOG_SQL` | no | `false` | Dev only: SQL statements and bound parameters; never in AWS |
+| `LOG_PAYLOADS` | no | `false` | Dev only: JSON request and response bodies; never in AWS |
 | `TEST_DATABASE_URL` | tests only | `...localhost:5433/gva_test` | Integration tests |
 | `S3_BUCKET` | no | `gva-files` | Bucket for uploaded files |
 | `S3_ENDPOINT_URL` | no | none (AWS) | Local S3: `http://localhost:9000`, in Compose `http://s3:5000` |
@@ -330,8 +332,14 @@ definition plus Secrets Manager in AWS.
   for 2xx/3xx, WARNING for 4xx, ERROR for 5xx.
 - Services log state changes at INFO and rejected requests at WARNING; repositories log at DEBUG
   only what the service log does not say (row counts, variant batches).
-- Never logged: request bodies, query strings, `DATABASE_URL`, credentials, file content,
+- Never logged by default: request bodies, query strings, `DATABASE_URL`, credentials, file content,
   uploaded filenames. Parse errors log the line number and a fixed reason only.
+- Dev-only switches, off by default and never set in `infra/`: `LOG_SQL=true` sets the
+  `sqlalchemy.engine` logger to INFO (statements and parameters, through the same handler, so each
+  line has the request id; not `echo=True`). `LOG_PAYLOADS=true` registers `log_payloads`, which
+  logs JSON request and response bodies (first 2000 characters) at DEBUG on `app.payload`;
+  uploaded files are never read, only their content type and size are logged.
+  Example: `LOG_SQL=true LOG_PAYLOADS=true docker compose up --build`.
 - Request id: `log_requests` takes a safe `X-Request-ID` (1 to 64 of `[A-Za-z0-9._-]`) or generates
   one, keeps it in a `ContextVar`, returns it in the response header; `RequestIdFilter` puts it on
   every record and `LOG_FORMAT` prints it, so the lines of one request can be grepped together.

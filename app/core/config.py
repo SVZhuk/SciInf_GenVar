@@ -16,6 +16,8 @@ class Settings(BaseSettings):
 
     database_url: SecretStr
     log_level: LogLevel = "INFO"
+    log_sql: bool = False  # dev only: SQL statements with bound parameters
+    log_payloads: bool = False  # dev only: JSON request and response bodies
     s3_bucket: str = "gva-files"
     s3_endpoint_url: str | None = None
     aws_region: str = "us-east-1"
