@@ -30,6 +30,8 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
   add `Args:`/`Returns:`/`Raises:` only when not obvious. Enforced by ruff `D`.
 - No double-backtick notation in comments or code. Minimal comments.
 - No em dash (U+2014) or en dash (U+2013) in code, comments, docstrings or docs; `/check` fails on them.
+- Commit subjects: "type: description" (feat|fix|docs|test|chore|refactor|ci|build|perf|style),
+  lowercase, no full stop, no body unless asked; enforced by a pre-commit commit-msg hook.
 - Dependency management: Poetry (`pyproject.toml` + `poetry.lock`, in-project `.venv`). Always invoke
   python/pytest/ruff/mypy/alembic via `poetry run`; never bare `pip`, `uv` or `python -m venv`.
 - Terraform in `infra/` follows the `terraform-aws` skill; run the `iac-guard` agent after infra/deploy/CI/container changes. `secret_guard` hook blocks credential files and secrets; never work around it.
