@@ -50,10 +50,6 @@ class FileStorage(Protocol):
         """Write the content of an object into a binary file, leaving it at its end."""
         ...
 
-    async def download(self, key: str, file: BinaryIO) -> None:
-        """Write the content of an object into a binary file, leaving it at its end."""
-        ...
-
     async def delete(self, key: str) -> None:
         """Delete an object."""
         ...
@@ -157,13 +153,6 @@ class InMemoryFileStorage:
         except KeyError as exc:
             raise FileStorageError(f"no object key={key}") from exc
 
-    async def download(self, key: str, file: BinaryIO) -> None:
-        """Write an object into the file."""
-        try:
-            file.write(self.objects[key])
-        except KeyError as exc:
-            raise FileStorageError(f"no object key={key}") from exc
-
     async def delete(self, key: str) -> None:
         """Delete an object."""
         self.objects.pop(key, None)
@@ -195,10 +184,6 @@ class TransactionalFileStorage:
         """
         self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
         await self._storage.put(key, file, sha256)
-
-    async def download(self, key: str, file: BinaryIO) -> None:
-        """Reads are not part of the transaction."""
-        await self._storage.download(key, file)
 
     async def download(self, key: str, file: BinaryIO) -> None:
         """Reads are not part of the transaction."""
