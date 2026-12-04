@@ -44,7 +44,10 @@
       "Edit(./.venv/**)",
       "Write(./.venv/**)"
     ],
-    "ask": ["Edit(./tests/**)", "Write(./tests/**)"]
+    "ask": [
+      "Edit(./tests/**)",
+      "Write(./tests/**)"
+    ]
   },
   "hooks": {
     "SessionStart": [
@@ -55,7 +58,8 @@
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && { [ ! -f pyproject.toml ] || poetry install --quiet; }",
             "timeout": 180
           }
-        ]
+        ],
+        "matcher": "startup"
       }
     ],
     "PreToolUse": [
@@ -86,18 +90,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { [ ! -f pyproject.toml ] || { poetry run ruff format -q . && poetry run ruff check --fix -q --output-format concise . 1>&2; } || exit 2; }",
-            "timeout": 30
-          },
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { [ ! -f pyproject.toml ] || [ ! -d app ] || poetry run pyright app 1>&2 || exit 2; }",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 .claude/hooks/post_edit.py",
             "timeout": 60
-          },
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 .claude/hooks/dash_guard.py",
-            "timeout": 15
           }
         ]
       }

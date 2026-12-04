@@ -92,3 +92,31 @@ async def test_delete_twice_reports_missing_row(
 
     assert await vcf_repository.delete(vcf_file) is True
     assert await vcf_repository.delete(vcf_file) is False
+
+
+async def test_get_by_id_finds_file_without_project(
+    vcf_repository: InMemoryVcfFileRepository,
+) -> None:
+    vcf_file = await vcf_repository.add(new_vcf_file())
+
+    assert await vcf_repository.get_by_id(vcf_file.vcf_file_id) is vcf_file
+
+
+async def test_get_by_id_after_delete_returns_none(
+    vcf_repository: InMemoryVcfFileRepository,
+) -> None:
+    vcf_file = await vcf_repository.add(new_vcf_file())
+    await vcf_repository.delete(vcf_file)
+
+    assert await vcf_repository.get_by_id(vcf_file.vcf_file_id) is None
+
+
+async def test_list_all_for_project_returns_every_file(
+    annotation_repository: InMemoryAnnotationFileRepository,
+) -> None:
+    first = await annotation_repository.add(new_annotation_file())
+    second = new_annotation_file()
+    second.project_id = first.project_id
+    await annotation_repository.add(second)
+
+    assert await annotation_repository.list_all_for_project(first.project_id) == [first, second]

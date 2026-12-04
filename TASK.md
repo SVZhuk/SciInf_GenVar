@@ -5,6 +5,7 @@ and test rules in week 1 apply to every week.
 
 - [Week 1: Project setup, CI and the Projects API](#week-1-project-setup-ci-and-the-projects-api)
 - [Week 2: VCF and ClinVar annotation files](#week-2-vcf-and-clinvar-annotation-files)
+- [Week 3: Variant annotation and analysis](#week-3-variant-annotation-and-analysis)
 
 # Week 1: Project setup, CI and the Projects API
 
@@ -354,3 +355,84 @@ Items marked **(decision)** go into the `ARCHITECTURE.md` decision log with thei
 - Upload a ClinVar file and show the counted entries.
 - One error case (422 on a bad file, or 404).
 - Delete the project and show its files are gone.
+
+# Week 3: Variant annotation and analysis
+
+Annotate the variants of a VCF file with the project's ClinVar files, then filter them, summarise
+them and report the clinically actionable ones. Builds on the week 2 code. Walkthrough:
+[docs/week-03-implementation.md](docs/week-03-implementation.md).
+
+## Tasks
+
+### 7.1 Variant annotation
+- `POST /analysis/{vcf_id}/annotate`: annotate every variant of a VCF file
+  - cross-reference the variants with the uploaded ClinVar annotation files;
+  - match by chromosome, position, reference allele and alternate allele;
+  - assign the gene name and the clinical significance to each matched variant;
+  - store the results in the `annotations` table.
+
+### 7.2 Variant filtering
+- `GET /analysis/{vcf_id}/variants`: query parameters `min_quality`, `max_quality`, `min_af`,
+  `max_af`, `chrom`, `gene`, `significance`, `limit` (default 50), `offset`.
+
+### 7.3 Scientific summary
+- `GET /analysis/{vcf_id}/summary`: total variant count, quality statistics (mean, median, min,
+  max), allele frequency distribution (bucketed), top 10 genes by variant count, variant count per
+  clinical significance.
+
+### 7.4 High-risk variant report
+- `GET /analysis/{vcf_id}/high-risk-variants`: only `Pathogenic` and `Likely_pathogenic` variants
+  above `min_qual` (default 100) and `min_af` (default 0.1).
+
+## New table
+
+| Table | Key columns | Rules |
+|---|---|---|
+| `annotations` | `annotation_id` bigint identity, `variant_id` FK, `annotation_file_id` FK, `gene`, `clinical_significance` | Unique (`variant_id`, `annotation_file_id`); deleted with its variant or annotation file |
+
+## Week 3 milestone checklist
+
+Items marked **(decision)** go into the `ARCHITECTURE.md` decision log with their reason.
+
+### Database
+- [x] `annotations` model and one Alembic migration, read by hand; `upgrade head`, `check`,
+      `downgrade base` all clean.
+- [x] Unique constraint named by the naming convention with every column
+      (`uq_annotations_variant_id_annotation_file_id`); indexes on `gene` and
+      `clinical_significance` for the filters.
+
+### Annotation
+- [x] **(decision)** Synchronous run over every annotation file of the project; a new run replaces
+      the previous annotations in the same transaction; concurrent runs serialised by a row lock.
+- [x] **(decision)** `assembly` query parameter (GRCh37 or GRCh38, default GRCh38).
+- [x] **(decision)** Matching in the service with pure functions: ClinVar entries in a dict, variants
+      streamed in keyset pages.
+- [x] **(decision)** Keys normalised (`chr1` is `1`, `chrM` is `MT`); significance stored as
+      `Likely_pathogenic`.
+- [x] Annotation files read back from S3 (`FileStorage.download`), parsed in a worker thread.
+
+### Queries and summary
+- [x] **(decision)** One variant query path (`VariantFilter`) for the filter endpoint and the
+      high-risk report.
+- [x] Query parameters validated by a Pydantic query model: AF in [0, 1], minimum not above
+      maximum (422).
+- [x] **(decision)** Summary aggregates computed by Postgres (`percentile_cont`, `width_bucket`).
+
+### Tests
+- [x] Unit tests for the ClinVar entry parser, the matcher, the query schemas, the in-memory
+      analysis repository and the service (no database).
+- [x] API tests for every new endpoint and every documented error status (404, 422).
+- [x] Integration tests against Postgres: every filter, aggregates, replace, cascades, full
+      lifecycle.
+- [x] Coverage at least 80% (about 99%, 376 tests).
+
+### Documentation
+- [x] `README.md`: endpoint table, analysis rules, curl examples.
+- [x] `ARCHITECTURE.md`: data model, API table, decisions 26 to 33, week 3 changelog.
+- [x] `docs/week-03-implementation.md` walkthrough.
+
+## Demo
+
+- Upload a VCF and a ClinVar file, annotate, show the annotated variants.
+- Filter by gene and quality; show the summary and the high-risk report.
+- One error case (404 for an unknown VCF id, or 422 for `min_af` above `max_af`).

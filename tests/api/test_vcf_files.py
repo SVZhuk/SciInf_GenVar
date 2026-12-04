@@ -11,7 +11,7 @@ from app.main import create_app
 from app.services.vcf_file import VcfFileService
 from app.storage.files import InMemoryFileStorage
 from tests.api.helpers import PROJECTS, create_project, upload
-from tests.samples import sample_vcf
+from tests.samples import sample_vcf, sha256_hex
 
 
 def vcf_url(project_id: str) -> str:
@@ -29,6 +29,7 @@ async def test_upload_returns_201_with_metadata(client: AsyncClient) -> None:
         "vcf_file_id",
         "project_id",
         "filename",
+        "sha256",
         "sample_count",
         "variant_count",
         "uploaded_at",
@@ -216,3 +217,40 @@ async def test_same_file_uploaded_twice_is_stored_twice(
 
     assert first["vcf_file_id"] != second["vcf_file_id"]
     assert len(storage.objects) == 2
+
+
+async def test_upload_with_matching_checksum_returns_it(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    digest = sha256_hex(sample_vcf())
+
+    body = await upload(client, vcf_url(project_id), "calls.vcf", sample_vcf(), digest.upper())
+
+    assert body["sha256"] == digest
+
+
+async def test_upload_with_wrong_checksum_returns_422_and_keeps_nothing(
+    client: AsyncClient,
+) -> None:
+    project_id = await create_project(client)
+
+    response = await client.post(
+        vcf_url(project_id),
+        files={"file": ("calls.vcf", sample_vcf())},
+        headers={"X-Checksum-SHA256": "0" * 64},
+    )
+
+    assert response.status_code == 422
+    assert "SHA-256" in response.json()["detail"]
+    assert (await client.get(vcf_url(project_id))).json() == []
+
+
+async def test_upload_with_malformed_checksum_returns_422(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+
+    response = await client.post(
+        vcf_url(project_id),
+        files={"file": ("calls.vcf", sample_vcf())},
+        headers={"X-Checksum-SHA256": "not-a-digest"},
+    )
+
+    assert response.status_code == 422
