@@ -18,6 +18,7 @@ from app.services.project_files import (
     require_extension,
     require_file,
     require_project,
+    verify_checksum,
 )
 from app.storage.files import FileStorage, object_key
 
@@ -41,11 +42,14 @@ class AnnotationFileService:
         self._storage = storage
         self._max_bytes = max_bytes
 
-    async def upload(self, project_id: UUID, filename: str, file: BinaryIO) -> AnnotationFileModel:
+    async def upload(
+        self, project_id: UUID, filename: str, file: BinaryIO, expected_sha256: str | None = None
+    ) -> AnnotationFileModel:
         """Same order and consistency rules as VcfFileService.upload; only counts are kept."""
         start = time.perf_counter()
         await require_project(self._projects, project_id)
         extension = require_extension(project_id, filename, ANNOTATION_EXTENSIONS)
+        sha256 = await verify_checksum(project_id, file, expected_sha256)
         with logged_rejection(project_id):
             lines = iter_lines(file, extension.endswith(".gz"), self._max_bytes)
             summary = await asyncio.to_thread(parse_clinvar, lines)
@@ -61,12 +65,13 @@ class AnnotationFileService:
             project_id=project_id,
             filename=filename,
             s3_key=object_key(project_id, "annotation", annotation_file_id, extension),
+            sha256=sha256,
             column_format=summary.column_format,
             entry_count=summary.entry_count,
         )
         await self._annotation_files.add(annotation_file)
         size = file.seek(0, os.SEEK_END)  # before the put: boto3 closes the file when done
-        await self._storage.put(annotation_file.s3_key, file)
+        await self._storage.put(annotation_file.s3_key, file, sha256)
         logger.info(
             "Annotation file uploaded annotation_file_id=%s project_id=%s format=%s entries=%d "
             "invalid=%d bytes=%d duration_ms=%.1f",

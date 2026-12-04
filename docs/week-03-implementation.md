@@ -112,6 +112,18 @@ docstrings, then run `upgrade head`, `check`, `downgrade base`, `upgrade head`.
 - `FileStorage.download(key, file)`: S3 uses `download_fileobj` in a worker thread and maps boto
   errors to `FileStorageError`; the in-memory store raises `FileStorageError` for a missing key;
   `TransactionalFileStorage` passes reads straight through.
+- Upload integrity: `FileStorage.put(key, file, sha256)`. S3 does one `put_object` with
+  `ChecksumSHA256` (instead of multipart `upload_fileobj`), so S3 checks the whole object; a
+  `BadDigest` becomes `FileStorageError` (500, a server-side fault). The in-memory store checks the
+  hash too, and `TransactionalFileStorage` still deletes the object on rollback.
+- `verify_checksum` in `services/project_files.py` hashes the received bytes (still compressed for
+  `.gz`) before parsing. The optional `X-Checksum-SHA256` header (64 hex characters, case
+  insensitive) is validated by a pattern in `get_upload` (422). A mismatch raises
+  `ChecksumMismatchError` (an `InvalidInputError`, 422) with no row and no object stored. The digest
+  is always computed and stored in a nullable `sha256` column on `vcf_files` and `annotation_files`
+  (migration `cb72a79988e2`; older rows hold null) and returned as `sha256` in `ProjectFileRead`.
+  Re-verifying on download in `AnalysisService` is out of scope.
+- `scripts/demo.sh` sends the header via `sha256sum` and step 10 shows a rejected mismatch.
 - `ProjectFileRepository` gets `get_by_id(file_id)` (the analysis paths name only the VCF) and
   `list_all_for_project(project_id)`. The SQL version shares the ordered query (`_for_project`)
   with `list_for_project`; the in-memory one keeps a second dict by id, so the lookup is O(1).
@@ -181,11 +193,15 @@ wires the SQL repositories; `router.py` includes the router. Routes import schem
 | `tests/unit/test_analysis_schemas.py` | query defaults, bounds, min above max, `na` |
 | `tests/unit/test_in_memory_analysis_repository.py` | each filter, NULL handling, paging keys, histogram, distinct gene counts |
 | `tests/unit/test_analysis_service.py` | matcher, annotate counts, replace, several files, assembly, failed download, logs, summary, high-risk |
-| `tests/unit/test_file_storage.py` | `download` on moto, in memory and through the decorator |
+| `tests/unit/test_file_storage.py` | `download` on moto, in memory and through the decorator; `put` with a checksum (S3 `BadDigest` stubbed with botocore Stubber, because moto does not check `ChecksumSHA256`) |
 | `tests/unit/test_in_memory_file_repositories.py` | `get_by_id`, `list_all_for_project` |
+| `tests/unit/test_vcf_file_service.py`, `tests/unit/test_annotation_file_service.py` | `sha256` stored from the received bytes; a wrong checksum keeps no row or object |
+| `tests/api/test_vcf_files.py`, `tests/api/test_annotation_files.py` | matching, wrong and malformed `X-Checksum-SHA256` (201, 422, 422) |
 | `tests/api/test_analysis.py` | every endpoint, every filter, 404 and 422 |
 | `tests/integration/test_analysis_repository.py` | the same filters and aggregates in Postgres, lock, cascades |
-| `tests/integration/test_files_e2e.py` | full lifecycle through the real app |
+| `tests/integration/test_files_e2e.py` | full lifecycle through the real app; `sha256` persisted; a mismatch leaves no row or object |
+
+`sha256_hex` in `tests/samples.py` computes the digest the tests send.
 
 Test data is built in code: `analysis_vcf()` and `analysis_clinvar()` in `tests/samples.py` give
 six variants, four of them known to ClinVar, one GRCh37 row and one reference-only line.

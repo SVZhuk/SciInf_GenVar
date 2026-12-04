@@ -9,6 +9,7 @@ import pytest
 
 from app.core.exceptions import (
     AnnotationFileNotFoundError,
+    ChecksumMismatchError,
     InvalidFileFormatError,
     InvalidFilenameError,
     ProjectNotFoundError,
@@ -18,7 +19,13 @@ from app.repositories.annotation_file import InMemoryAnnotationFileRepository
 from app.repositories.project import InMemoryProjectRepository
 from app.services.annotation_file import AnnotationFileService
 from app.storage.files import InMemoryFileStorage
-from tests.samples import SIMPLIFIED_HEADER, SIMPLIFIED_ROW, clinvar_text, sample_clinvar
+from tests.samples import (
+    SIMPLIFIED_HEADER,
+    SIMPLIFIED_ROW,
+    clinvar_text,
+    sample_clinvar,
+    sha256_hex,
+)
 
 
 async def test_upload_stores_metadata_and_file(
@@ -166,10 +173,10 @@ async def test_delete_lost_to_concurrent_delete_raises(
 
 
 class ClosingFileStorage(InMemoryFileStorage):
-    """Closes the file after storing it, as boto3 upload_fileobj does."""
+    """Closes the file after storing it, as a storage client may."""
 
-    async def put(self, key: str, file: BinaryIO) -> None:
-        await super().put(key, file)
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
+        await super().put(key, file, sha256)
         file.close()
 
 
@@ -183,3 +190,25 @@ async def test_upload_works_when_storage_closes_the_file(
     annotation_file = await service.upload(project_id, "clinvar.txt", io.BytesIO(sample_clinvar()))
 
     assert annotation_file.entry_count == 1
+
+
+async def test_upload_stores_sha256_of_received_bytes(
+    annotation_service: AnnotationFileService, project_id: UUID
+) -> None:
+    annotation_file = await annotation_service.upload(
+        project_id, "clinvar.txt", io.BytesIO(sample_clinvar())
+    )
+
+    assert annotation_file.sha256 == sha256_hex(sample_clinvar())
+
+
+async def test_upload_with_wrong_checksum_keeps_no_row_or_object(
+    annotation_service: AnnotationFileService, storage: InMemoryFileStorage, project_id: UUID
+) -> None:
+    with pytest.raises(ChecksumMismatchError):
+        await annotation_service.upload(
+            project_id, "clinvar.txt", io.BytesIO(sample_clinvar()), "0" * 64
+        )
+
+    assert await annotation_service.list_annotation_files(project_id, 100, 0) == []
+    assert storage.objects == {}

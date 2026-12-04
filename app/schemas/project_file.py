@@ -13,4 +13,5 @@ class ProjectFileRead(BaseModel):
 
     project_id: UUID
     filename: str
+    sha256: str | None
     uploaded_at: datetime

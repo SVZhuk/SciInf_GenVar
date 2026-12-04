@@ -1,6 +1,8 @@
 """File storage behind one Protocol: S3 in the running app, a dict in tests."""
 
 import asyncio
+import base64
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
@@ -8,7 +10,6 @@ from typing import TYPE_CHECKING, BinaryIO, Protocol
 from uuid import UUID
 
 import boto3
-from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import Settings
@@ -35,8 +36,14 @@ def object_key(project_id: UUID, kind: str, file_id: UUID, extension: str) -> st
 class FileStorage(Protocol):
     """Object store operations the services need."""
 
-    async def put(self, key: str, file: BinaryIO) -> None:
-        """Store the content of a binary file, read from its start; the file may be closed after."""
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
+        """Store a binary file, read from its start, if its content matches the SHA-256 hex digest.
+
+        The file may be closed after.
+
+        Raises:
+            FileStorageError: The store failed or saw different content; no object is kept.
+        """
         ...
 
     async def download(self, key: str, file: BinaryIO) -> None:
@@ -59,12 +66,27 @@ class S3FileStorage:
         self._client = client
         self._bucket = bucket
 
-    async def put(self, key: str, file: BinaryIO) -> None:
-        """Stream the file to S3 in parts; large files never sit in memory as a whole."""
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
+        """Stream the file to S3 in one PUT; S3 refuses it (BadDigest) if the content differs.
+
+        A single PUT lets S3 check the whole object against the digest; multipart checksums are
+        per part. Uploads are capped far below the 5 GB single PUT limit.
+        """
         file.seek(0)
+        checksum = base64.b64encode(bytes.fromhex(sha256)).decode()
         try:
-            await asyncio.to_thread(self._client.upload_fileobj, file, self._bucket, key)
-        except (BotoCoreError, ClientError, S3UploadFailedError) as exc:
+            await asyncio.to_thread(
+                self._client.put_object,
+                Bucket=self._bucket,
+                Key=key,
+                Body=file,
+                ChecksumSHA256=checksum,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "BadDigest":
+                raise FileStorageError(f"S3 rejected checksum key={key}") from exc
+            raise FileStorageError(f"S3 could not store key={key}") from exc
+        except BotoCoreError as exc:
             raise FileStorageError(f"S3 could not store key={key}") from exc
         logger.debug("Stored object key=%s", key)
 
@@ -116,10 +138,13 @@ class InMemoryFileStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
 
-    async def put(self, key: str, file: BinaryIO) -> None:
-        """Store an object."""
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
+        """Store an object if its content matches the SHA-256 hex digest."""
         file.seek(0)
-        self.objects[key] = file.read()
+        content = file.read()
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise FileStorageError(f"checksum mismatch key={key}")
+        self.objects[key] = content
 
     async def download(self, key: str, file: BinaryIO) -> None:
         """Write an object into the file."""
@@ -151,14 +176,14 @@ class TransactionalFileStorage:
         self._storage = storage
         self._after_commit = after_commit
 
-    async def put(self, key: str, file: BinaryIO) -> None:
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
         """Store an object now; remove it again if the transaction rolls back.
 
         The cleanup is queued first: a put that fails after S3 created the object (a timeout on
         the last part) must not leave it behind. Deleting a key that does not exist is a no-op.
         """
         self._after_commit.add_on_rollback(partial(self._run, self._storage.delete, key))
-        await self._storage.put(key, file)
+        await self._storage.put(key, file, sha256)
 
     async def download(self, key: str, file: BinaryIO) -> None:
         """Reads are not part of the transaction."""

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Request, UploadFile
+from fastapi import Depends, Header, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.uploads import Upload, check_upload
@@ -18,6 +18,8 @@ from app.services.annotation_file import AnnotationFileService
 from app.services.project import ProjectService
 from app.services.vcf_file import VcfFileService
 from app.storage.files import FileStorage, TransactionalFileStorage
+
+SHA256_HEX_PATTERN = r"^[0-9a-fA-F]{64}$"
 
 SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
@@ -42,9 +44,13 @@ def get_max_upload_bytes(request: Request) -> int:
 MaxUploadBytesDep = Annotated[int, Depends(get_max_upload_bytes)]
 
 
-def get_upload(file: UploadFile, max_bytes: MaxUploadBytesDep) -> Upload:
-    """Return the uploaded file, enforcing the size limit."""
-    return check_upload(file, max_bytes)
+def get_upload(
+    file: UploadFile,
+    max_bytes: MaxUploadBytesDep,
+    x_checksum_sha256: Annotated[str | None, Header(pattern=SHA256_HEX_PATTERN)] = None,
+) -> Upload:
+    """Return the uploaded file with the SHA-256 the client sent, enforcing the size limit."""
+    return check_upload(file, max_bytes, x_checksum_sha256)
 
 
 UploadDep = Annotated[Upload, Depends(get_upload)]

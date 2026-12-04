@@ -1,5 +1,7 @@
 """Small, readable input files built in code, so every test shows the data it relies on."""
 
+import hashlib
+
 VCF_HEADER = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
 VCF_RECORDS = (
     "chr1\t100\trs1\tA\tG\t50\tPASS\tAF=0.25;DP=10",
@@ -134,3 +136,8 @@ ANALYSIS_ROWS = (
 def analysis_clinvar(*rows: str) -> bytes:
     """GRCh38 entries for four of the analysis_vcf variants, plus one GRCh37 row."""
     return clinvar_text(SIMPLIFIED_HEADER, *(rows or ANALYSIS_ROWS))
+
+
+def sha256_hex(data: bytes) -> str:
+    """SHA-256 hex digest, as a client sends it in X-Checksum-SHA256."""
+    return hashlib.sha256(data).hexdigest()

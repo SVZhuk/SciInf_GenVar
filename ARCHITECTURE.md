@@ -206,6 +206,7 @@ erDiagram
         varchar(1024) s3_key UK
         int sample_count
         int variant_count
+        char64 sha256 "nullable, NULL before migration cb72a79988e2"
         timestamptz uploaded_at "default now()"
     }
     variants {
@@ -228,6 +229,7 @@ erDiagram
         varchar(1024) s3_key UK
         varchar(20) column_format "full or simplified (ClinVar)"
         int entry_count "valid entries"
+        char64 sha256 "nullable, NULL before migration cb72a79988e2"
         timestamptz uploaded_at "default now()"
     }
     annotations {
@@ -287,11 +289,11 @@ Design decisions:
 | DELETE | `/api/v1/projects/{project_id}` | 204 | 404, 422 bad UUID | **[done]** |
 | GET | `/api/v1/projects/{project_id}` | 200 | 404 | **[planned]** |
 | POST | `/api/v1/projects/{project_id}/complete/` | 200, sets `completed_at` | 404, 409 already completed | **[planned]** |
-| POST | `/api/v1/projects/{project_id}/vcf/` | 201 `VcfFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
+| POST | `/api/v1/projects/{project_id}/vcf/` | 201 `VcfFileRead` + `Location`, multipart `file`, optional `X-Checksum-SHA256` | 404, 413, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/vcf/?limit=&offset=` | 200 `list[VcfFileRead]` | 404, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset=` | 200 `VcfFileDetail` (metadata + variant page) | 404, 422 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/vcf/{vcf_id}` | 204 | 404 | **[done]** |
-| POST | `/api/v1/projects/{project_id}/annotation/` | 201 `AnnotationFileRead` + `Location`, multipart `file` | 404, 413, 422 | **[done]** |
+| POST | `/api/v1/projects/{project_id}/annotation/` | 201 `AnnotationFileRead` + `Location`, multipart `file`, optional `X-Checksum-SHA256` | 404, 413, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/annotation/?limit=&offset=` | 200 `list[AnnotationFileRead]` | 404, 422 | **[done]** |
 | GET | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 200 `AnnotationFileRead` | 404 | **[done]** |
 | DELETE | `/api/v1/projects/{project_id}/annotation/{annotation_id}` | 204 | 404 | **[done]** |
@@ -393,7 +395,7 @@ from `scripts/generate_test_datasets.sh` (see README, "Test data").
 | 14 | Local S3 is moto server | MinIO stopped publishing Docker images; moto is also the test fake |
 | 15 | Decompression capped at `MAX_UPLOAD_BYTES`, all gzip members read | Gzip bomb protection; bgzip files have many members |
 | 16 | No unique constraint on (`vcf_file_id`, `chrom`, `pos`, `ref`, `alt`) | Long indel alleles exceed the B-tree entry limit; repeated variants are stored as they appear in the file |
-| 17 | Uploads stream: the spooled file is read in 1 MiB chunks, parsed lazily, inserted in batches of 5000 from a worker thread (`in_thread_batches`) and sent to S3 with `upload_fileobj` | Memory stays flat for any file size; CPU work never blocks the event loop |
+| 17 | Uploads stream: the spooled file is read in 1 MiB chunks, parsed lazily, inserted in batches of 5000 from a worker thread (`in_thread_batches`) and sent to S3 with one `put_object` (see 35) | Memory stays flat for any file size; CPU work never blocks the event loop |
 | 18 | `Content-Length` checked in a middleware before the body is read | Starlette spools multipart bodies to disk before the route runs |
 | 19 | Domain errors subclass a base in `STATUS_BY_ERROR` (`NotFoundError`, `ConflictError`, `InvalidInputError`, `PayloadTooLargeError`); one handler per base class, and `error_response` for the middleware | Routes stay thin; a new error needs no HTTP code; `FileStorageError` stays a 500 |
 | 20 | File models share `ProjectFileMixin`; `file_id` is a `synonym` of each primary key | Generic repository code without renaming columns, so no migration and no API change |
@@ -411,6 +413,7 @@ from `scripts/generate_test_datasets.sh` (see README, "Test data").
 | 32 | Summary aggregates run in Postgres (`avg`, `percentile_cont`, `width_bucket` into 10 AF buckets, AF 1.0 in the last); top genes and significance count distinct variants | Millions of rows never leave the database; a variant annotated by two files counts once |
 | 33 | Analysis endpoints address a VCF by id alone (`/analysis/{vcf_id}`), as the task specifies | The id is a UUID, unique on its own; the project is read from the VCF row |
 | 34 | Manual test datasets overlap by construction: a VCF built from real ClinVar rows, and real ClinVar rows filtered to the positions of real VCFs | Slices of real releases never overlap by chance; expected match counts make annotation checkable by hand |
+| 35 | Upload integrity: optional `X-Checksum-SHA256` header (64 hex, pattern in `get_upload`, else 422); the digest of the received bytes (still compressed for `.gz`) is always computed and stored in `sha256`; a mismatch is `ChecksumMismatchError` (422) before parsing, nothing stored. S3 gets one `put_object` with `ChecksumSHA256`, so S3 verifies the whole object; `BadDigest` is `FileStorageError` (500) | Sender to receiver and receiver to S3 are checked separately; a bad client digest is a client error, a bad S3 transfer is a server fault. `put_object` replaces multipart `upload_fileobj` (files are capped at 50 MB). Re-verifying on download is out of scope |
 
 ## 10. Changelog by week
 
@@ -436,3 +439,4 @@ project (read back from S3), filtered variant query, summary computed in SQL, hi
 Review fixes: VCF row lock against concurrent runs, `na` significance rejected, deterministic tie
 order. Test dataset script builds overlapping VCF and ClinVar files with expected match counts.
 376 tests, coverage about 99%.
+Upload integrity: optional `X-Checksum-SHA256` header on both upload endpoints (422 on mismatch or malformed value), `sha256` stored (migration `cb72a79988e2`) and returned in file responses, S3 verifies the object with `put_object`.

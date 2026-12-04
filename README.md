@@ -73,11 +73,11 @@ Rebuild the image (`docker compose up --build`) after adding a migration.
 | POST | /api/v1/projects/ | 201 | 409, 422 |
 | GET | /api/v1/projects/ | 200 | |
 | DELETE | /api/v1/projects/{project_id} | 204 | 404, 422 |
-| POST | /api/v1/projects/{project_id}/vcf/ (multipart `file`: .vcf, .vcf.gz) | 201 + Location | 404, 413, 422 |
+| POST | /api/v1/projects/{project_id}/vcf/ (multipart `file`: .vcf, .vcf.gz; optional `X-Checksum-SHA256`) | 201 + Location | 404, 413, 422 |
 | GET | /api/v1/projects/{project_id}/vcf/?limit=&offset= | 200 | 404, 422 |
 | GET | /api/v1/projects/{project_id}/vcf/{vcf_id}?limit=&offset= | 200 | 404, 422 |
 | DELETE | /api/v1/projects/{project_id}/vcf/{vcf_id} | 204 | 404 |
-| POST | /api/v1/projects/{project_id}/annotation/ (multipart `file`: .txt, .tsv, optionally .gz) | 201 + Location | 404, 413, 422 |
+| POST | /api/v1/projects/{project_id}/annotation/ (multipart `file`: .txt, .tsv, optionally .gz; optional `X-Checksum-SHA256`) | 201 + Location | 404, 413, 422 |
 | GET | /api/v1/projects/{project_id}/annotation/?limit=&offset= | 200 | 404, 422 |
 | GET | /api/v1/projects/{project_id}/annotation/{annotation_id} | 200 | 404 |
 | DELETE | /api/v1/projects/{project_id}/annotation/{annotation_id} | 204 | 404 |
@@ -95,6 +95,9 @@ Upload rules:
 - A ClinVar row is valid when it has as many fields as the header, positive integer `AlleleID`,
   `Start` and `Stop` with `Start` <= `Stop`, and a known `Chromosome` (not empty, `na` or `-`).
   Invalid rows are counted and logged; a file without a valid row is rejected with 422.
+- `X-Checksum-SHA256` (64 hex characters) is optional on uploads; a malformed value or a digest that
+  does not match the received bytes is 422 and nothing is stored. The digest is always stored and
+  returned as `sha256` (null for files uploaded before the migration).
 - The same file may be uploaded twice; each upload gets its own id, rows and stored object.
 - Every response carries `X-Request-ID` (the client's own if it is 1 to 64 characters of letters,
   digits, `.`, `_` or `-`), and every log line of the request shows it. Logs carry ids and counts,

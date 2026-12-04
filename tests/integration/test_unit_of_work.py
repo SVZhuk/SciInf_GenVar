@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from app.db.session import get_session
 from app.db.unit_of_work import AfterCommit
 from app.storage.files import InMemoryFileStorage, TransactionalFileStorage
+from tests.samples import sha256_hex
 
 pytestmark = pytest.mark.integration
 
@@ -54,7 +55,9 @@ async def put_then_fail_commit(
     engine: AsyncEngine, storage: InMemoryFileStorage, after_commit: AfterCommit
 ) -> None:
     async with asynccontextmanager(get_session)(fake_request(engine), after_commit) as session:
-        await TransactionalFileStorage(storage, after_commit).put("p1/a", io.BytesIO(b"x"))
+        await TransactionalFileStorage(storage, after_commit).put(
+            "p1/a", io.BytesIO(b"x"), sha256_hex(b"x")
+        )
         # A deferred constraint is checked at COMMIT, so the commit itself fails.
         await session.execute(
             text(

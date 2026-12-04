@@ -14,6 +14,7 @@ from tests.samples import (
     analysis_vcf,
     sample_clinvar,
     sample_vcf,
+    sha256_hex,
     vcf_text,
 )
 
@@ -100,3 +101,30 @@ async def test_analysis_lifecycle(e2e_client: AsyncClient, project_url: str) -> 
     assert (summary["total_variants"], summary["quality"]["median"]) == (6, 100.0)
     high_risk = await e2e_client.get(f"{analysis}/high-risk-variants")
     assert [v["pos"] for v in high_risk.json()] == [300]
+
+
+async def test_sha256_is_persisted(e2e_client: AsyncClient, project_url: str) -> None:
+    digest = sha256_hex(sample_vcf())
+    vcf = await e2e_client.post(
+        f"{project_url}/vcf/",
+        files={"file": ("calls.vcf", sample_vcf())},
+        headers={"X-Checksum-SHA256": digest},
+    )
+
+    detail = await e2e_client.get(f"{project_url}/vcf/{vcf.json()['vcf_file_id']}")
+
+    assert detail.json()["sha256"] == digest
+
+
+async def test_checksum_mismatch_leaves_no_row_or_object(
+    e2e_client: AsyncClient, project_url: str, storage: InMemoryFileStorage
+) -> None:
+    response = await e2e_client.post(
+        f"{project_url}/vcf/",
+        files={"file": ("calls.vcf", sample_vcf())},
+        headers={"X-Checksum-SHA256": "0" * 64},
+    )
+
+    assert response.status_code == 422
+    assert (await e2e_client.get(f"{project_url}/vcf/")).json() == []
+    assert storage.objects == {}

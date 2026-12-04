@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.exceptions import (
+    ChecksumMismatchError,
     InvalidFileFormatError,
     InvalidFilenameError,
     ProjectNotFoundError,
@@ -21,7 +22,7 @@ from app.repositories.vcf_file import InMemoryVcfFileRepository
 from app.schemas.project import ProjectCreate
 from app.services.vcf_file import VcfFileService
 from app.storage.files import InMemoryFileStorage
-from tests.samples import sample_vcf
+from tests.samples import sample_vcf, sha256_hex
 
 
 async def test_upload_stores_metadata_variants_and_file(
@@ -188,10 +189,10 @@ async def test_upload_inserts_variants_batch_by_batch(
 
 
 class ClosingFileStorage(InMemoryFileStorage):
-    """Closes the file after storing it, as boto3 upload_fileobj does."""
+    """Closes the file after storing it, as a storage client may."""
 
-    async def put(self, key: str, file: BinaryIO) -> None:
-        await super().put(key, file)
+    async def put(self, key: str, file: BinaryIO, sha256: str) -> None:
+        await super().put(key, file, sha256)
         file.close()
 
 
@@ -203,3 +204,31 @@ async def test_upload_works_when_storage_closes_the_file(
     vcf_file = await service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
 
     assert vcf_file.variant_count == 3
+
+
+async def test_upload_stores_sha256_of_received_bytes(
+    vcf_service: VcfFileService, project_id: UUID
+) -> None:
+    vcf_file = await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()))
+
+    assert vcf_file.sha256 == sha256_hex(sample_vcf())
+
+
+async def test_upload_with_matching_checksum_stores_file(
+    vcf_service: VcfFileService, storage: InMemoryFileStorage, project_id: UUID
+) -> None:
+    vcf_file = await vcf_service.upload(
+        project_id, "calls.vcf", io.BytesIO(sample_vcf()), sha256_hex(sample_vcf())
+    )
+
+    assert storage.objects == {vcf_file.s3_key: sample_vcf()}
+
+
+async def test_upload_with_wrong_checksum_keeps_no_row_or_object(
+    vcf_service: VcfFileService, storage: InMemoryFileStorage, project_id: UUID
+) -> None:
+    with pytest.raises(ChecksumMismatchError):
+        await vcf_service.upload(project_id, "calls.vcf", io.BytesIO(sample_vcf()), "0" * 64)
+
+    assert await vcf_service.list_vcf_files(project_id, 100, 0) == []
+    assert storage.objects == {}
