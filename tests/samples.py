@@ -62,7 +62,7 @@ FULL_COLUMNS = (
 
 
 def full_row(allele_id: str = "15041", start: str = "4781213") -> str:
-    values = dict.fromkeys(FULL_COLUMNS, "-")
+    values: dict[str, str] = dict.fromkeys(FULL_COLUMNS, "-")
     values.update(
         AlleleID=allele_id,
         GeneSymbol="AP5Z1",
