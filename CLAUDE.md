@@ -16,8 +16,12 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
 
 ## Rules
 - Full type hints, `X | None`, Pydantic v2 API only. No `print`, no broad `except`.
-- Logging: module loggers (`logging.getLogger(__name__)`), lazy `%s` args, ids not payloads,
-  never log secrets, `DATABASE_URL` or request bodies.
+- Logging: module loggers (`logging.getLogger(__name__)`), lazy `%s` args. At INFO and above log
+  ids, counts, sizes and durations; never payloads or file/variant content.
+  Two dev-only switches, off by default and never set in `infra/`, CI or production:
+  `LOG_SQL` (statements and bound parameters via the `sqlalchemy.engine` logger, never `echo=True`)
+  and `LOG_PAYLOADS` (JSON request/response bodies at DEBUG on `app.payload`, truncated;
+  uploaded files never). Never log secrets, `DATABASE_URL`, auth headers or cookies.
 - Tests: unit tests (in-memory repository, no IO) + API tests + Postgres integration tests;
   line coverage >= 80% gates `/check`; FIRST principles, one behaviour per test.
 - Reuse existing patterns; ask before adding abstractions, dependencies or changing API shapes.
@@ -26,8 +30,11 @@ Postgres for dev/test runs via `docker-compose.yml` (`db` + `test_db`).
   add `Args:`/`Returns:`/`Raises:` only when not obvious. Enforced by ruff `D`.
 - No double-backtick notation in comments or code. Minimal comments.
 - No em dash (U+2014) or en dash (U+2013) in code, comments, docstrings or docs; `/check` fails on them.
+- Commit subjects: "type: description" (feat|fix|docs|test|chore|refactor|ci|build|perf|style),
+  lowercase, no full stop, no body unless asked; enforced by a pre-commit commit-msg hook.
 - Dependency management: Poetry (`pyproject.toml` + `poetry.lock`, in-project `.venv`). Always invoke
   python/pytest/ruff/mypy/alembic via `poetry run`; never bare `pip`, `uv` or `python -m venv`.
 - Terraform in `infra/` follows the `terraform-aws` skill; run the `iac-guard` agent after infra/deploy/CI/container changes. `secret_guard` hook blocks credential files and secrets; never work around it.
 - Formatting/lint autofix and a `pyright` type-check (`app/` only, standard mode) run via hook after every edit; don't restate style rules or reformat manually.
-- Done = `/check` passes (`poetry run python scripts/check.py`; `mypy --strict` gates it; `pyright` is edit-time only). Many failures → `test-fixer` agent. Be brief; show diffs, not whole files.
+- Done = `/check` passes (`poetry run python scripts/check.py`; `mypy --strict` gates it; `pyright` is edit-time only);
+  for a finished feature also run `/sync-docs` (`docs-keeper` agent) before commit. Many failures → `test-fixer` agent. Be brief; show diffs, not whole files.

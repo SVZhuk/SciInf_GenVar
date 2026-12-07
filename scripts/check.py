@@ -20,7 +20,20 @@ FRAME = re.compile(r"^(\S.*?):\d+: in ")
 SUMMARY = re.compile(r"\d+ (failed|passed|errors?)\b")
 TOTAL = re.compile(r"^TOTAL\s.*?(\d+(?:\.\d+)?%)\s*$")
 DASHES = re.compile("[\N{EN DASH}\N{EM DASH}]")
-DASH_SUFFIXES = {".py", ".md", ".toml", ".json", ".txt", ".cfg", ".ini", ".yml", ".yaml", ".mako"}
+DASH_SUFFIXES = {
+    ".py",
+    ".md",
+    ".toml",
+    ".json",
+    ".txt",
+    ".cfg",
+    ".ini",
+    ".yml",
+    ".yaml",
+    ".mako",
+    ".tf",
+    ".sh",
+}
 DASH_NAMES = {"Dockerfile", ".dockerignore", ".gitignore", ".env.example"}
 DB_DOWN = ("ConnectionRefusedError", "Connect call failed")
 

@@ -17,3 +17,9 @@ repos:
         language: pygrep
         entry: '(?i)^co-authored-by:.*(claude|anthropic)'
         stages: [commit-msg]
+      - id: conventional-subject
+        name: 'commit subject is "type: description"'
+        language: pygrep
+        entry: '\A((feat|fix|docs|test|chore|refactor|ci|build|perf|style|merge): [a-z0-9/`]([^\n]*[^.\s])?\s*(\n|\Z)|Merge |Revert ")'
+        args: [--multiline, --negate]
+        stages: [commit-msg]

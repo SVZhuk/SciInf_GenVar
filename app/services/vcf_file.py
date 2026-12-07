@@ -19,6 +19,7 @@ from app.services.project_files import (
     require_extension,
     require_file,
     require_project,
+    verify_checksum,
 )
 from app.storage.files import FileStorage, object_key
 
@@ -43,8 +44,13 @@ class VcfFileService:
         self._storage = storage
         self._max_bytes = max_bytes
 
-    async def upload(self, project_id: UUID, filename: str, file: BinaryIO) -> VcfFileModel:
+    async def upload(
+        self, project_id: UUID, filename: str, file: BinaryIO, expected_sha256: str | None = None
+    ) -> VcfFileModel:
         """Stream the file: variants are inserted batch by batch as they are parsed.
+
+        The SHA-256 of the received bytes is checked against expected_sha256 first, so a
+        corrupted upload is rejected before any row or object exists; S3 checks it again.
 
         Rows are flushed before the file is written, so an S3 failure rolls the rows back; an
         invalid line rolls back the rows inserted before it. If the commit fails after the write,
@@ -54,6 +60,7 @@ class VcfFileService:
         start = time.perf_counter()
         await require_project(self._projects, project_id)
         extension = require_extension(project_id, filename, VCF_EXTENSIONS)
+        sha256 = await verify_checksum(project_id, file, expected_sha256)
         vcf_file_id = uuid4()
         with logged_rejection(project_id):
             lines = iter_lines(file, extension.endswith(".gz"), self._max_bytes)
@@ -64,6 +71,7 @@ class VcfFileService:
                     project_id=project_id,
                     filename=filename,
                     s3_key=object_key(project_id, "vcf", vcf_file_id, extension),
+                    sha256=sha256,
                     sample_count=parsed.sample_count,
                     variant_count=0,
                 )
@@ -72,7 +80,7 @@ class VcfFileService:
                 await self._vcf_files.add_variants(vcf_file_id, batch)
                 vcf_file.variant_count += len(batch)
         size = file.seek(0, os.SEEK_END)  # before the put: boto3 closes the file when done
-        await self._storage.put(vcf_file.s3_key, file)
+        await self._storage.put(vcf_file.s3_key, file, sha256)
         logger.info(
             "VCF file uploaded vcf_file_id=%s project_id=%s variants=%d samples=%d bytes=%d "
             "duration_ms=%.1f",

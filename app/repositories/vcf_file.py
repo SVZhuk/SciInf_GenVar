@@ -96,3 +96,7 @@ class InMemoryVcfFileRepository(InMemoryProjectFileRepository[VcfFileModel]):
         """Delete a VCF file and report whether it existed."""
         self._variants.pop(item.vcf_file_id, None)
         return await super().delete(item)
+
+    def all_variants(self, vcf_file_id: UUID) -> list[VariantModel]:
+        """Return every variant of a VCF file, for the in-memory analysis repository."""
+        return self._variants.get(vcf_file_id, [])

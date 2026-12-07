@@ -20,6 +20,7 @@ class Upload:
 
     filename: str
     file: BinaryIO
+    expected_sha256: str | None
 
 
 async def reject_oversized_requests(
@@ -35,10 +36,11 @@ async def reject_oversized_requests(
     return await call_next(request)
 
 
-def check_upload(file: UploadFile, max_bytes: int) -> Upload:
+def check_upload(file: UploadFile, max_bytes: int, expected_sha256: str | None) -> Upload:
     """Exact check on the spooled file; also covers bodies sent without Content-Length."""
     size = file.file.seek(0, os.SEEK_END)  # moves the file position only, reads nothing
     file.file.seek(0)
     if size > max_bytes:
         raise PayloadTooLargeError(max_bytes)
-    return Upload(file.filename or "", file.file)
+    expected = expected_sha256.lower() if expected_sha256 is not None else None
+    return Upload(file.filename or "", file.file, expected)

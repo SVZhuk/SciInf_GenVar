@@ -10,6 +10,7 @@ from app.repositories.project import InMemoryProjectRepository
 from app.schemas.project import ProjectCreate
 from app.services.project import ProjectService
 from app.storage.files import InMemoryFileStorage
+from tests.samples import sha256_hex
 
 
 def new_project(name: str = "BRCA cohort") -> ProjectCreate:
@@ -65,8 +66,10 @@ async def test_delete_project_removes_its_files(
 ) -> None:
     project = await service.create_project(new_project())
     other = await service.create_project(new_project("other"))
-    await storage.put(f"projects/{project.project_id}/vcf/a.vcf", io.BytesIO(b"x"))
-    await storage.put(f"projects/{other.project_id}/vcf/b.vcf", io.BytesIO(b"y"))
+    await storage.put(
+        f"projects/{project.project_id}/vcf/a.vcf", io.BytesIO(b"x"), sha256_hex(b"x")
+    )
+    await storage.put(f"projects/{other.project_id}/vcf/b.vcf", io.BytesIO(b"y"), sha256_hex(b"y"))
 
     await service.delete_project(project.project_id)
 

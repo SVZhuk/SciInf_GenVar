@@ -77,5 +77,12 @@ class InvalidFileFormatError(InvalidInputError):
         self.line_no = line_no
 
 
+class ChecksumMismatchError(InvalidInputError):
+    """The SHA-256 of the received file differs from the one the client sent."""
+
+    def __init__(self) -> None:
+        super().__init__("File SHA-256 does not match the X-Checksum-SHA256 header")
+
+
 class FileStorageError(Exception):
     """The file store refused an operation; not a client error, so it becomes a 500."""

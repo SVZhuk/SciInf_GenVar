@@ -10,7 +10,7 @@ from app.main import create_app
 from app.services.annotation_file import AnnotationFileService
 from app.storage.files import InMemoryFileStorage
 from tests.api.helpers import PROJECTS, create_project, upload
-from tests.samples import sample_clinvar
+from tests.samples import sample_clinvar, sha256_hex
 
 
 def annotation_url(project_id: str) -> str:
@@ -27,6 +27,7 @@ async def test_upload_returns_201_with_metadata(client: AsyncClient) -> None:
         "annotation_file_id",
         "project_id",
         "filename",
+        "sha256",
         "column_format",
         "entry_count",
         "uploaded_at",
@@ -192,3 +193,39 @@ async def test_announced_oversized_body_is_rejected_before_parsing(settings: Set
         )
 
     assert response.status_code == 413
+
+
+async def test_upload_with_matching_checksum_returns_it(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+    digest = sha256_hex(sample_clinvar())
+
+    body = await upload(client, annotation_url(project_id), "clinvar.txt", sample_clinvar(), digest)
+
+    assert body["sha256"] == digest
+
+
+async def test_upload_with_wrong_checksum_returns_422_and_keeps_nothing(
+    client: AsyncClient,
+) -> None:
+    project_id = await create_project(client)
+
+    response = await client.post(
+        annotation_url(project_id),
+        files={"file": ("clinvar.txt", sample_clinvar())},
+        headers={"X-Checksum-SHA256": "0" * 64},
+    )
+
+    assert response.status_code == 422
+    assert (await client.get(annotation_url(project_id))).json() == []
+
+
+async def test_upload_with_malformed_checksum_returns_422(client: AsyncClient) -> None:
+    project_id = await create_project(client)
+
+    response = await client.post(
+        annotation_url(project_id),
+        files={"file": ("clinvar.txt", sample_clinvar())},
+        headers={"X-Checksum-SHA256": "not-a-digest"},
+    )
+
+    assert response.status_code == 422

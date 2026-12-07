@@ -4,21 +4,25 @@ import logging
 import logging.config
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from contextvars import ContextVar
 from uuid import uuid4
 
 from fastapi import Request, Response
+
+from app.core.config import Settings
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s [%(request_id)s]: %(message)s"
 REQUEST_ID_HEADER = "X-Request-ID"
 # A client-sent id is logged verbatim, so only short ids of safe characters are accepted.
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 NO_REQUEST = "-"
+MAX_PAYLOAD_LOG_CHARS = 2000
 
 request_id: ContextVar[str] = ContextVar("request_id", default=NO_REQUEST)
 
 logger = logging.getLogger("app.request")
+payload_logger = logging.getLogger("app.payload")
 
 
 class RequestIdFilter(logging.Filter):
@@ -30,8 +34,8 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
-def configure_logging(level: str) -> None:
-    """Configure console logging at the given level."""
+def configure_logging(settings: Settings) -> None:
+    """Configure console logging; SQL and payload loggers only when their dev switch is on."""
     logging.config.dictConfig(
         {
             "version": 1,
@@ -45,10 +49,55 @@ def configure_logging(level: str) -> None:
                     "filters": ["request_id"],
                 }
             },
-            "root": {"handlers": ["console"], "level": level},
-            "loggers": {"uvicorn.access": {"level": "WARNING"}},
+            "root": {"handlers": ["console"], "level": settings.log_level},
+            "loggers": {
+                "uvicorn.access": {"level": "WARNING"},
+                "sqlalchemy.engine": {"level": "INFO" if settings.log_sql else "WARNING"},
+                payload_logger.name: {"level": "DEBUG" if settings.log_payloads else "WARNING"},
+            },
         }
     )
+
+
+async def log_payloads(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Log JSON request and response bodies, truncated; registered only in development.
+
+    Other bodies (uploaded VCF and ClinVar files) are never read here, only their size is logged.
+    """
+    if _is_json(request.headers.get("content-type")):
+        payload_logger.debug("Request body: %s", _truncate(await request.body()))
+    elif request.headers.get("content-length"):
+        payload_logger.debug(
+            "Request body not logged: %s, %s bytes",
+            request.headers.get("content-type"),
+            request.headers["content-length"],
+        )
+    response = await call_next(request)
+    body_iterator: AsyncIterable[bytes] | None = getattr(response, "body_iterator", None)
+    if body_iterator is None or not _is_json(response.headers.get("content-type")):
+        return response
+    body = b"".join([chunk async for chunk in body_iterator])
+    payload_logger.debug("Response body: %s", _truncate(body))
+    return Response(
+        content=body,
+        status_code=response.status_code,
+        headers=dict(response.headers),
+        media_type=response.media_type,
+        background=response.background,
+    )
+
+
+def _is_json(content_type: str | None) -> bool:
+    return content_type is not None and content_type.startswith("application/json")
+
+
+def _truncate(body: bytes) -> str:
+    text = body.decode(errors="replace")
+    if len(text) <= MAX_PAYLOAD_LOG_CHARS:
+        return text
+    return f"{text[:MAX_PAYLOAD_LOG_CHARS]}... ({len(text)} chars)"
 
 
 async def log_requests(

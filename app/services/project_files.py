@@ -1,13 +1,16 @@
 """Steps shared by every service that works with files inside a project."""
 
 import asyncio
+import hashlib
 import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from itertools import batched
+from typing import BinaryIO
 from uuid import UUID
 
 from app.core.exceptions import (
+    ChecksumMismatchError,
     InvalidFileFormatError,
     InvalidFilenameError,
     NotFoundError,
@@ -20,6 +23,8 @@ from app.repositories.project import ProjectRepository
 from app.repositories.project_file import ProjectFileRepository
 
 logger = logging.getLogger(__name__)
+
+HASH_CHUNK_BYTES = 1024 * 1024  # memory held at a time while hashing an upload
 
 
 async def require_project(projects: ProjectRepository, project_id: UUID) -> ProjectModel:
@@ -54,6 +59,27 @@ def require_extension(project_id: UUID, filename: str, extensions: tuple[str, ..
     except InvalidFilenameError:
         logger.warning("Upload rejected: bad filename project_id=%s", project_id)
         raise
+
+
+async def verify_checksum(project_id: UUID, file: BinaryIO, expected: str | None) -> str:
+    """Return the SHA-256 hex digest of the file, or raise if it differs from the expected one.
+
+    The file is hashed as received (still compressed for .gz) and left at its start.
+    """
+    digest = await asyncio.to_thread(_sha256, file)
+    if expected is not None and digest != expected:
+        logger.warning("Upload rejected: checksum mismatch project_id=%s", project_id)
+        raise ChecksumMismatchError
+    return digest
+
+
+def _sha256(file: BinaryIO) -> str:
+    file.seek(0)
+    sha256 = hashlib.sha256()
+    while chunk := file.read(HASH_CHUNK_BYTES):
+        sha256.update(chunk)
+    file.seek(0)
+    return sha256.hexdigest()
 
 
 @contextmanager

@@ -6,10 +6,12 @@ from uuid import UUID
 import pytest
 
 from app.core.config import Settings
+from app.repositories.analysis import InMemoryAnalysisRepository
 from app.repositories.annotation_file import InMemoryAnnotationFileRepository
 from app.repositories.project import InMemoryProjectRepository
 from app.repositories.vcf_file import InMemoryVcfFileRepository
 from app.schemas.project import ProjectCreate
+from app.services.analysis import AnalysisService
 from app.services.annotation_file import AnnotationFileService
 from app.services.project import ProjectService
 from app.services.vcf_file import VcfFileService
@@ -67,6 +69,23 @@ def annotation_service(
     storage: InMemoryFileStorage,
 ) -> AnnotationFileService:
     return AnnotationFileService(repository, annotation_repository, storage, MAX_BYTES)
+
+
+@pytest.fixture
+def analysis_repository(vcf_repository: InMemoryVcfFileRepository) -> InMemoryAnalysisRepository:
+    return InMemoryAnalysisRepository(vcf_repository)
+
+
+@pytest.fixture
+def analysis_service(
+    vcf_repository: InMemoryVcfFileRepository,
+    annotation_repository: InMemoryAnnotationFileRepository,
+    analysis_repository: InMemoryAnalysisRepository,
+    storage: InMemoryFileStorage,
+) -> AnalysisService:
+    return AnalysisService(
+        vcf_repository, annotation_repository, analysis_repository, storage, MAX_BYTES
+    )
 
 
 @pytest.fixture
