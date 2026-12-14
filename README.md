@@ -108,6 +108,9 @@ Analysis rules:
 - Annotate applies every annotation file of the VCF's project and replaces an earlier run's
   annotations. A variant matches a ClinVar row of the chosen `assembly` (GRCh37 or GRCh38, default
   GRCh38) on chromosome (`chr1` is `1`, `chrM` is `MT`), position, REF and ALT.
+- ClinVar columns used for matching: `Assembly`, `Chromosome`, the position (`Start` in the
+  simplified format, `PositionVCF` in the full one), `ReferenceAlleleVCF` and `AlternateAlleleVCF`;
+  `GeneSymbol` and `ClinicalSignificance` are stored on each match.
 - Significance is stored as the ClinVar VCF writes it (`Likely_pathogenic`). The filter also
   accepts `Likely pathogenic`, is otherwise exact and case-sensitive, and rejects `na` or `-` (422).
 - The `chrom` filter is exact (`chr1`, as in the file). Bounds are inclusive; a variant without QUAL
